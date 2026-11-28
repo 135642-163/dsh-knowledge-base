@@ -342,6 +342,22 @@ code { background: var(--panel-2); border-radius: 4px; padding: 1px 4px; }
 }
 .download-text { margin: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .download-hint { margin: 6px 0 0; font-size: 12px; }
+/* 导出完成后先显示本机路径（0.43.4）：长路径可换行，不把弹窗撑破 */
+.export-path {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
+  margin: 8px 0 0; font-size: 12px; word-break: break-all;
+}
+.export-path code {
+  flex: 1 1 240px; min-width: 0; padding: 2px 6px; border-radius: 6px;
+  background: var(--panel); border: 1px solid var(--line); font-size: 12px;
+}
+/* 「下载后删除本机那份」勾选：避免同一份包存两遍 */
+.export-clean {
+  display: flex; gap: 8px; align-items: flex-start;
+  margin-top: 10px; padding: 8px 10px;
+  border: 1px dashed var(--line); border-radius: 8px; font-size: 12px;
+}
+.export-clean input { margin-top: 2px; }
 @media (prefers-reduced-motion: reduce) {
   .download-bar { transition: none; }
 }

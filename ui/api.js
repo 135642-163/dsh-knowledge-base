@@ -276,6 +276,8 @@ export const api = {
   stdFetch: (name, body) => request("POST", `/kbs/${encodeURIComponent(name)}/std-fetch`, body),
   exportKb: (name, body) => request("POST", `/kbs/${encodeURIComponent(name)}/export`, body),
   exportUrl: (name, file) => `${BASE}/kbs/${encodeURIComponent(name)}/exports/${encodeURIComponent(file)}`,
+  /** 删除知识库 exports/ 里那份导出文件（下载到别处后清掉本机副本，避免存两份）。 */
+  deleteExport: (name, file) => request("DELETE", `/kbs/${encodeURIComponent(name)}/exports/${encodeURIComponent(file)}`),
   /** Office 转换引擎状态（可选安装 LibreOfficeKit）。 */
   officeStatus: () => request("GET", "/office/status"),
   /** 一键安装引擎：必须显式 confirm；返回 { jobId }，进度用 job() 轮询。 */

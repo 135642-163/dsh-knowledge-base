@@ -57,3 +57,17 @@ test("keep=0 表示不限制", async () => {
     assert.equal((await readdir(join(dir, "snapshots"))).length, 2);
   });
 });
+
+test("exclude 刚导出的文件：同秒导出时不会把新文件当旧文件删掉", async () => {
+  await withDir(async (dir) => {
+    const exports = join(dir, "exports");
+    // 文件名只精确到秒，随机后缀可让新文件按字典序排在前面：
+    // 「…-0001.zip」<「…-ffff.zip」，如果只看排序，keep=1 会留下旧的、删掉新的。
+    const older = "RTDS-2026-11-17-10-00-00-ffff.zip";
+    const fresh = "RTDS-2026-11-17-10-00-00-0001.zip";
+    await makeFiles(exports, [older, fresh]);
+    const r = await pruneExports(dir, { keep: 1, exclude: [fresh] });
+    assert.deepEqual(r.deleted, [older]);
+    assert.deepEqual(await readdir(exports), [fresh]);
+  });
+});

@@ -200,3 +200,63 @@ test("导出可带交付标题与说明，写入 README", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("导出结果带本机路径，并可按路径删除 exports/ 里的副本", async () => {
+  const { root, dir, jobs, opts } = await setup();
+  try {
+    const started = await call(opts, makeReq({ method: "POST", url: `${KB_API}/export`, body: { format: "md" } }));
+    const job = await waitJob(jobs, started.json.jobId);
+    assert.equal(job.status, "succeeded");
+    // 前端要能显示「已生成在本机 xx 路径」，而不是让用户以为没点下载就没有文件。
+    assert.equal(job.result.path, join(dir, "exports", job.result.fileName));
+    assert.match(job.result.path, /exports/);
+
+    const removed = await call(opts, makeReq({ method: "DELETE", url: job.result.url }));
+    assert.equal(removed.res.status, 200);
+    assert.equal(removed.json.deleted, true);
+    await assert.rejects(() => readFile(join(dir, "exports", job.result.fileName)));
+
+    // 再删一次是幂等的（用户重复点「删除本机文件」不报错）
+    const again = await call(opts, makeReq({ method: "DELETE", url: job.result.url }));
+    assert.equal(again.res.status, 200);
+    assert.equal(again.json.deleted, false);
+
+    // 导出文件没了，下载路由应报 404 而不是读别的东西
+    const download = await call(opts, makeReq({ method: "GET", url: job.result.url }));
+    assert.equal(download.res.status, 404);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("删除导出文件拒绝目录穿越，不会删到 kb.json", async () => {
+  const { root, dir, opts } = await setup();
+  try {
+    const bad = await call(opts, makeReq({
+      method: "DELETE",
+      url: `/kb/api/kbs/%E6%A0%87%E5%87%86/exports/..%2Fkb.json`,
+    }));
+    assert.equal(bad.res.status, 400);
+    assert.equal(bad.json.error.code, "INVALID_ARGS");
+    assert.ok((await readFile(join(dir, "kb.json"))).length > 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("exports/ 按 exportKeep 只保留最近 N 份，重复导出不会越积越多", async () => {
+  const { root, dir, jobs, opts } = await setup();
+  const limited = { ...opts, exportKeep: 1 };
+  try {
+    const first = await call(limited, makeReq({ method: "POST", url: `${KB_API}/export`, body: { format: "zip" } }));
+    const j1 = await waitJob(jobs, first.json.jobId);
+    assert.equal(j1.status, "succeeded");
+    const second = await call(limited, makeReq({ method: "POST", url: `${KB_API}/export`, body: { format: "md" } }));
+    const j2 = await waitJob(jobs, second.json.jobId);
+    assert.equal(j2.status, "succeeded");
+    assert.equal(j2.result.pruned, 1);
+    assert.deepEqual(await readdir(join(dir, "exports")), [j2.result.fileName]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
