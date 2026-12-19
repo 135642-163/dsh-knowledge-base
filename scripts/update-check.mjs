@@ -10,7 +10,8 @@
  *
  * 默认把 Markdown 报告写到 <插件>/docs/reports/update-check-YYYYMMDD.md；
  * 需要动作（DSH 可升级 / 插件可升级 / 版本越界）时退出码 10，并在 macOS 弹通知。
- * 网络失败不阻塞：对应来源标记为 unknown，退出码 0。
+ * 网络失败不阻塞：对应来源标记为 unknown（报告显示「未知」而非「否」）；
+ * 远端读取失败会先重试一次，仍失败时检查判为「不完整」，退出码 1。
  *
  * 示例：
  *   node scripts/update-check.mjs
@@ -164,6 +165,40 @@ async function fetchJson(url, { fetchImpl = globalThis.fetch, timeoutMs = 8000 }
   return await response.json();
 }
 
+const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+
+/** HTTP 4xx / 5xx / 超时等错误是否值得重试：4xx（404/401/403）重试无意义，其余都重试。 */
+function isRetryable(error) {
+  const message = String(error?.message ?? error);
+  const http = /^HTTP\s+(\d{3})\b/.exec(message);
+  if (http) {
+    const code = Number(http[1]);
+    return code === 429 || code >= 500;
+  }
+  return true; // 超时、连接失败、JSON 解析失败
+}
+
+/**
+ * 读取远端 JSON：偶发超时/网络抖动时重试一次（默认 retries=1，间隔 retryDelayMs）。
+ * 仍失败则抛出最后一次错误，由调用方记录到 errors 并把结论标成「未知」。
+ */
+export async function fetchJsonWithRetry(
+  url,
+  { fetchImpl = globalThis.fetch, timeoutMs = 8000, retries = 1, retryDelayMs = 1500 } = {}
+) {
+  let lastError;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await fetchJson(url, { fetchImpl, timeoutMs });
+    } catch (error) {
+      lastError = error;
+      if (attempt >= retries || !isRetryable(error)) break;
+      if (retryDelayMs > 0) await sleep(retryDelayMs);
+    }
+  }
+  throw lastError;
+}
+
 /** 从 package.json 的 repository 字段解析 GitHub owner/repo。 */
 export function repoOf(pkg) {
   const raw = typeof pkg?.repository === "string" ? pkg.repository : pkg?.repository?.url ?? "";
@@ -215,6 +250,9 @@ export async function checkUpdates({
   repo = "",
   branch = DEFAULT_BRANCH,
   now = new Date(),
+  retries = 1,
+  retryDelayMs = 1500,
+  timeoutMs = 8000,
 } = {}) {
   const errors = [];
   let localPackage = {};
@@ -229,7 +267,7 @@ export async function checkUpdates({
 
   let npm = null;
   try {
-    npm = await fetchJson(DSH_NPM_METADATA, { fetchImpl });
+    npm = await fetchJsonWithRetry(DSH_NPM_METADATA, { fetchImpl, retries, retryDelayMs, timeoutMs });
   } catch (error) {
     errors.push(`读取 npm @deepseek-ai/dsh 失败：${String(error?.message ?? error)}`);
   }
@@ -237,18 +275,19 @@ export async function checkUpdates({
 
   let remotePackage = null;
   let remoteBranch = branch;
+  const fetchOpts = { fetchImpl, retries, retryDelayMs, timeoutMs };
   try {
-    remotePackage = await fetchJson(
+    remotePackage = await fetchJsonWithRetry(
       `https://raw.githubusercontent.com/${targetRepo}/${branch}/package.json`,
-      { fetchImpl }
+      fetchOpts
     );
   } catch (error) {
-    // main 不存在时试 master；都失败就只报告本地信息。
+    // main 不存在时试 master；每个地址各自重试一次，都失败就只报告本地信息。
     if (branch === "main") {
       try {
-        remotePackage = await fetchJson(
+        remotePackage = await fetchJsonWithRetry(
           `https://raw.githubusercontent.com/${targetRepo}/master/package.json`,
-          { fetchImpl }
+          fetchOpts
         );
         remoteBranch = "master";
       } catch {
@@ -265,11 +304,20 @@ export async function checkUpdates({
   const dshNext = String(dshTags.next ?? "").trim();
 
   const installedDsh = String(dshVersion ?? "").trim();
-  const pluginUpdate = remotePluginVersion !== "" && compareVersions(remotePluginVersion, localPluginVersion) === 1;
-  const dshUpdate = installedDsh !== "" && dshLatest !== "" && compareVersions(dshLatest, installedDsh) === 1;
+  // 三态：true=可升级/有更新、false=否、null=未知（来源读取失败或版本缺失）。
+  // 未知不能当作「否」——报告里显示「未知」，检查判为不完整（退出码 1），不能宣布「无需升级」。
+  const pluginUpdate = remotePluginVersion !== "" && localPluginVersion !== ""
+    ? compareVersions(remotePluginVersion, localPluginVersion) === 1
+    : null;
+  const dshUpdate = installedDsh !== "" && dshLatest !== ""
+    ? compareVersions(dshLatest, installedDsh) === 1
+    : null;
   const compatibility = installedDsh !== "" && peerRange !== "" ? satisfiesRange(installedDsh, peerRange) : null;
-  const nextAvailable = installedDsh !== "" && dshNext !== "" && compareVersions(dshNext, installedDsh) === 1;
-  const actionNeeded = pluginUpdate || dshUpdate || compatibility === false;
+  const nextAvailable = installedDsh !== "" && dshNext !== ""
+    ? compareVersions(dshNext, installedDsh) === 1
+    : null;
+  const actionNeeded = pluginUpdate === true || dshUpdate === true || compatibility === false;
+  const incomplete = pluginUpdate === null || dshUpdate === null || compatibility === null;
 
   return {
     checkedAt: now.toISOString(),
@@ -293,8 +341,16 @@ export async function checkUpdates({
     dshUpdate,
     nextAvailable,
     actionNeeded,
+    incomplete,
     errors,
   };
+}
+
+/** 退出码：0=完成且无需动作；10=需要动作（升级/越界）；1=检查不完整（有来源未知，不能当「无需升级」）。 */
+export function exitCodeFor(result) {
+  if (result?.actionNeeded === true) return 10;
+  if (result?.incomplete === true) return 1;
+  return 0;
 }
 
 function yesNo(value) {
@@ -322,16 +378,21 @@ export function renderReport(result, { now = new Date() } = {}) {
     `- DSH 可升级（latest）：${yesNo(result.dshUpdate)}`,
     `- 本机 DSH 是否在插件兼容范围内：${yesNo(result.compatibility)}`,
     `- 是否有更新的预发布（next）：${yesNo(result.nextAvailable)}`,
-    `- 需要动作：${result.actionNeeded ? "是" : "否"}`,
+    `- 检查是否完整：${result.incomplete === true ? "否（有来源读取失败，详见检查异常）" : "是"}`,
+    `- 需要动作：${result.actionNeeded ? "是" : result.incomplete === true ? "未知（检查不完整）" : "否"}`,
     "",
   ];
   const actions = [];
-  if (result.pluginUpdate) actions.push(`升级知识库插件到 ${remote.pluginVersion}（先看仓库 release/README，再更新 profile 依赖）`);
-  if (result.dshUpdate) actions.push(`DSH 可升级到 ${npm.latest}；升级后运行插件回归（npm test / npm run test:e2e）`);
+  if (result.pluginUpdate === true) actions.push(`升级知识库插件到 ${remote.pluginVersion}（先看仓库 release/README，再更新 profile 依赖）`);
+  if (result.dshUpdate === true) actions.push(`DSH 可升级到 ${npm.latest}；升级后运行插件回归（npm test / npm run test:e2e）`);
   if (result.compatibility === false) actions.push(`本机 DSH ${local.dshVersion} 不在插件兼容范围 ${remote.peerRange || local.peerRange} 内，先升级插件或回退 DSH`);
-  if (result.nextAvailable) actions.push(`另有预发布 ${npm.next}；除非要跟进新特性，否则不必升级`);
+  if (result.nextAvailable === true) actions.push(`另有预发布 ${npm.next}；除非要跟进新特性，否则不必升级`);
   lines.push("## 建议动作", "");
-  lines.push(...(actions.length > 0 ? actions.map((item) => `- ${item}`) : ["- 无需升级，保持现状。"]));
+  lines.push(...(actions.length > 0
+    ? actions.map((item) => `- ${item}`)
+    : [result.incomplete === true
+        ? "- 检查不完整：未能确认插件/DSH 是否需要升级；查看「检查异常」后重新运行检查，不要把「未知」当作「无需升级」。"
+        : "- 无需升级，保持现状。"]));
   lines.push("", "## 数据来源", "");
   lines.push(`- npm：${DSH_NPM_METADATA}`);
   lines.push(`- GitHub：https://raw.githubusercontent.com/${result.repo}/${result.branch}/package.json`);
@@ -416,7 +477,7 @@ async function main() {
     if (!args.noReport) console.log(`报告：${outPath}`);
   }
   if (args.notify && result.actionNeeded) notifyMac(notificationText(result));
-  process.exit(result.actionNeeded ? 10 : 0);
+  process.exit(exitCodeFor(result));
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;

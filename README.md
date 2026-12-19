@@ -340,6 +340,15 @@ assistant 文本注解槽，替换 `assistant-step` 会 shadow 官方 Markdown �
 - 新增 3 个回归测试：总则式 OCR 拆行、下一章/目录截断、有「1 范围」时优先范围章节。
 - 生产库中 `DL/T 5033-2023`（56092ac1f69a）已用 `kb_describe` 补摘要；本修复保证以后同类标准不再留空。
 
+## 0.43.5 升级检查：远端超时重试一次，未知不再显示为「否」（2026-12-19）
+
+- **读取远端失败自动重试一次**：`scripts/update-check.mjs` 的 npm 元数据与 GitHub `package.json` 获取走 `fetchJsonWithRetry`
+  （默认 `retries=1`、间隔 1.5s；超时/网络错误/5xx 重试，HTTP 4xx 不重试）；`main` 失败后仍会回退 `master`，两处各自重试。
+- **三态判定**：远端版本、npm latest 或本机 DSH 版本读不到时，`pluginUpdate` / `dshUpdate` / `compatibility` 为 `null`，
+  报告显示「未知」而不是「否」，建议动作改为「检查不完整：未能确认…不要把未知当作无需升级」。
+- **退出码**：新增 `exitCodeFor(result)` —— `0` 完成且无需动作；`10` 需要动作（升级/越界）；`1` 检查不完整（有来源未知）。
+- 测试 1532 → **1533**（1529 通过、4 跳过）：新增「远端第一次超时、重试一次后成功」用例；离线用例改为断言「未知 ≠ 否」与退出码 1。
+
 ## 0.43.4 空库误建与导出双份修复（2026-11-17）
 
 - **读工具不再顺手建库**。`readManifest()` 在清单缺失时会懒创建，读工具误用这条分支，就会把「知识库名写错」变成「新建一个 0 文档的空库」：一次 `kb_read(kb="4e2ba2296648")`（把 docId 当库名）就能让侧栏多出一个十六进制名字的空库。现在 `kb_read` / `kb_query` / `kb_list` / `kb_lint` / `kb_view` / `kb_history` / `kb_export` 等解析出的库必须已存在，否则报 `KB_NOT_FOUND` 并说明「该库目录下没有 kb.json」，**不会 `mkdir`、不会写盘**。建库只保留两条显式入口：`kb_import`（导入第一份资料）与 `kb_add_note`（显式写笔记）；工作台「新建知识库」不变。
