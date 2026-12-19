@@ -3,6 +3,8 @@ import { statusBadges } from "./badges.js";
 import { renderStdPanel } from "./std.js";
 import { renderQualityPanel } from "./quality.js";
 import { DOC_TRUST_LEVELS } from "./doc-meta.js";
+import { relatedKnowledgeCount, relatedKnowledgeLinks, sourceDocsLinks } from "../relations-html.js";
+import { KB_POLICY_VERSION, KB_TYPE_OPTIONS, isStandardKb, kbTypeLabel, kbTypeOf } from "../kb-types.js";
 
 /** 工作台允许的每页条数；服务端仍按 1–200 兜底。 */
 export const DOCS_PAGE_SIZES = [50, 100, 200];
@@ -153,7 +155,15 @@ export function renderDetail(state, current, { icons, fmtNumber }) {
   const detail = state.detail;
   if (!detail) return `<div class="state">未找到知识库</div>`;
   const kb = detail.kb;
-  const tab = current.tab || "overview";
+  const rawTab = current.tab || "overview";
+  const tab = rawTab === "notes" ? "knowledge" : (rawTab === "std" && !isStandardKb(kb) ? "overview" : rawTab);
+  const notesTotal = Math.max(0, Number(kb.docs?.notes) || 0);
+  const knowledgeCount = Number.isFinite(Number(kb.docs?.knowledge)) ? Number(kb.docs.knowledge) : notesTotal;
+  const maintenanceCount = Number.isFinite(Number(kb.docs?.maintenance)) ? Number(kb.docs.maintenance) : 0;
+  const sourceCount = Number.isFinite(Number(kb.docs?.sources))
+    ? Number(kb.docs.sources)
+    : Math.max(0, (Number(kb.docs?.ready) || 0) + (Number(kb.docs?.importing) || 0)
+      + (Number(kb.docs?.failed) || 0) - notesTotal);
   return `
     <section class="detail">
       <div class="detail-head">
@@ -161,6 +171,7 @@ export function renderDetail(state, current, { icons, fmtNumber }) {
           <div class="crumbs"><a href="#/">知识库</a><span>/</span><strong>${escapeHtml(kb.name)}</strong></div>
           <div class="detail-title">
             <h1>${escapeHtml(kb.name)}</h1>
+            <span class="badge kb-type-badge" title="知识库类型">${escapeHtml(kbTypeLabel(kb))}</span>
             ${kb.status === "empty" ? `<span class="badge">空库</span>` : ""}
             ${kb.readOnly ? `<span class="badge warn" title="查询/阅读/导出可用，内容不可修改">只读共享</span>` : ""}
             ${statusBadges(kb, { interactiveFailed: true })}
@@ -179,17 +190,19 @@ export function renderDetail(state, current, { icons, fmtNumber }) {
       </div>
       <nav class="tabs">
         ${tabLink(kb.name, "overview", "概览", tab)}
-        ${tabLink(kb.name, "docs", "资料", tab)}
+        ${tabLink(kb.name, "docs", `原文 ${fmtNumber(sourceCount)}`, tab)}
+        ${tabLink(kb.name, "knowledge", `知识页 ${fmtNumber(knowledgeCount)}`, tab)}
+        ${tabLink(kb.name, "maintenance", `维护页 ${fmtNumber(maintenanceCount)}`, tab)}
         ${tabLink(kb.name, "quality", "质量", tab)}
-        ${tabLink(kb.name, "notes", "笔记", tab)}
         ${tabLink(kb.name, "log", "日志", tab)}
-        ${tabLink(kb.name, "std", "标准更新", tab)}
+        ${isStandardKb(kb) ? tabLink(kb.name, "std", "标准更新", tab) : ""}
         ${tabLink(kb.name, "settings", "设置", tab)}
       </nav>
       ${tab === "overview" ? overview(kb, detail, { fmtNumber }) : ""}
       ${tab === "docs" ? docs(kb, state, { fmtNumber, icons }) : ""}
       ${tab === "quality" ? renderQualityPanel(state, detail, { fmtNumber }) : ""}
-      ${tab === "notes" ? notes(state, { fmtNumber }) : ""}
+      ${tab === "knowledge" ? notes(state, "knowledge", { fmtNumber }) : ""}
+      ${tab === "maintenance" ? notes(state, "maintenance", { fmtNumber }) : ""}
       ${tab === "log" ? log(detail.logTail) : ""}
       ${tab === "std" ? renderStdPanel(state, kb.name, { escapeHtml }) : ""}
       ${tab === "settings" ? settings(kb) : ""}
@@ -237,12 +250,23 @@ function pageCountText(value, fmtNumber) {
 
 function overview(kb, detail, { fmtNumber }) {
   const live = kb.docs.ready + kb.docs.importing + kb.docs.failed;
+  const notesTotal = Math.max(0, Number(kb.docs.notes) || 0);
+  const sourceCount = Number.isFinite(Number(kb.docs.sources))
+    ? Number(kb.docs.sources)
+    : Math.max(0, live - notesTotal);
+  const knowledgeCount = Number.isFinite(Number(kb.docs.knowledge))
+    ? Number(kb.docs.knowledge)
+    : notesTotal;
+  const maintenanceCount = Number.isFinite(Number(kb.docs.maintenance))
+    ? Number(kb.docs.maintenance)
+    : 0;
   return `
     <div class="panel-grid">
       <div class="panel">
         <h3>概况</h3>
-        <div class="kv"><span>有效文档</span><strong>${fmtNumber(live)}</strong></div>
-        <div class="kv"><span>笔记</span><strong>${fmtNumber(kb.docs.notes)}</strong></div>
+        <div class="kv"><span>原文</span><strong>${fmtNumber(sourceCount)}</strong></div>
+        <div class="kv"><span>知识页</span><strong>${fmtNumber(knowledgeCount)}</strong></div>
+        <div class="kv"><span>维护页</span><strong>${fmtNumber(maintenanceCount)}</strong></div>
         <div class="kv"><span>页数</span><strong>${pageCountText(kb.pages, fmtNumber)}</strong></div>
         <div class="kv"><span>字数</span><strong>${fmtNumber(kb.chars)}</strong></div>
         <div class="kv"><span>软删除</span><strong>${fmtNumber(kb.docs.deleted)}</strong></div>
@@ -266,8 +290,8 @@ function overview(kb, detail, { fmtNumber }) {
           .join("") || `<p class="muted">还没有资料</p>`}
       </div>
       <div class="panel wide">
-        <h3>最近资料</h3>
-        ${detail.recentDocs.length === 0 ? `<p class="muted">还没有资料</p>` : `
+        <h3>最近原文</h3>
+        ${detail.recentDocs.length === 0 ? `<p class="muted">还没有原文</p>` : `
           <table class="table">
             <thead><tr><th>标题</th><th>类型</th><th>更新</th></tr></thead>
             <tbody>
@@ -318,20 +342,20 @@ function docs(kb, state, { fmtNumber, icons }) {
   }
   if (total === 0) {
     if (query.trim() === "" && status === "" && tag === "") {
-      return `<div class="state">还没有资料，点右上角的「上传资料」开始导入。</div>`;
+      return `<div class="state">还没有原文，点右上角的「上传资料」开始导入。</div>`;
     }
     // 有搜索词/状态筛选但无结果：保留工具栏（可继续改词、清除或切回全部），不显示分页。
     const filtered = query.trim() !== "";
     const tagged = tag !== "";
     const message = filtered
-      ? "没有匹配的资料"
+      ? "没有匹配的原文"
       : tagged
-        ? "没有匹配该标签的资料"
+        ? "没有匹配该标签的原文"
         : status === "failed"
-          ? "没有导入失败的资料"
+          ? "没有导入失败的原文"
           : status === "deleted"
-            ? "没有已删除的资料"
-            : "没有导入中的资料";
+            ? "没有已删除的原文"
+            : "没有导入中的原文";
     return `
       <div class="panel">
         ${toolbar({ total, pages: 1, pageNo: 1, showPager: false })}
@@ -360,7 +384,7 @@ function docs(kb, state, { fmtNumber, icons }) {
       <div class="table-scroll">
         <table class="table docs-table">
           <thead><tr>
-            <th class="col-check"><input type="checkbox" data-action="docs-select-all" aria-label="选择本页可操作资料"${selectionAllSelected(selected, items) ? " checked" : ""}${selectableCount === 0 ? " disabled" : ""} /></th>
+            <th class="col-check"><input type="checkbox" data-action="docs-select-all" aria-label="选择本页可操作原文"${selectionAllSelected(selected, items) ? " checked" : ""}${selectableCount === 0 ? " disabled" : ""} /></th>
             <th>标题</th><th>类型</th><th title="PDF/OFD 才有固定页码；其他格式显示 —">页数</th><th>可信度</th><th>更新</th><th class="col-actions">操作</th>
           </tr></thead>
           <tbody>
@@ -369,6 +393,10 @@ function docs(kb, state, { fmtNumber, icons }) {
               const checked = checkable && selectionHas(selected, doc.id);
               const isRetrying = retrying.includes(String(doc.id));
               const actions = docRowActions(doc);
+              const relatedCount = relatedKnowledgeCount(doc);
+              const relatedLine = relatedCount > 0
+                ? `<div class="doc-relations muted">相关知识页 ${fmtNumber(relatedCount)}：${relatedKnowledgeLinks(doc, name, { limit: 3 })}</div>`
+                : "";
               return `<tr class="doc-row${doc.deleted ? " doc-deleted" : ""}">
                 <td class="col-check">${checkable ? `<input type="checkbox" data-action="docs-select" data-id="${escapeAttr(doc.id)}" aria-label="选择 ${escapeAttr(doc.title)}"${checked ? " checked" : ""} />` : ""}</td>
                 <td>
@@ -377,6 +405,7 @@ function docs(kb, state, { fmtNumber, icons }) {
                   ${doc.status === "failed" ? `<span class="badge warn">失败</span>` : ""}
                   ${doc.movedTo?.kb ? `<span class="badge accent">已移至 ${escapeHtml(doc.movedTo.kb)}</span>` : ""}
                   ${renderDocTags(doc, tag)}
+                  ${relatedLine}
                 </td>
                 <td class="muted">${escapeHtml(doc.type ?? "")}</td>
                 <td class="muted">${pageCountText(doc.pages, fmtNumber)}</td>
@@ -425,7 +454,7 @@ function docsToolbar({ query, limit, status, tag = "", facets = { tags: [] }, de
   const tags = Array.isArray(facets?.tags) ? facets.tags : [];
   return `
     <div class="table-tools">
-      <div class="segmented docs-status" role="group" aria-label="按状态筛选资料">
+      <div class="segmented docs-status" role="group" aria-label="按状态筛选原文">
         ${statuses.map((value) => {
           const title = value === "deleted" ? ` title="已删除 ${fmtNumber(deleted)} 篇"` : "";
           return `
@@ -435,7 +464,7 @@ function docsToolbar({ query, limit, status, tag = "", facets = { tags: [] }, de
       </div>
       <label class="search docs-search">
         ${icons?.search ?? ""}
-        <input type="search" data-docs-query value="${escapeAttr(query)}" placeholder="搜索标题、摘要、标准号或标签…" aria-label="搜索资料" autocomplete="off" />
+        <input type="search" data-docs-query value="${escapeAttr(query)}" placeholder="搜索标题、摘要、标准号或标签…" aria-label="搜索原文" autocomplete="off" />
       </label>
       ${tags.length > 0 || tag !== "" ? `
         <label class="docs-tag-filter">
@@ -453,7 +482,7 @@ function docsToolbar({ query, limit, status, tag = "", facets = { tags: [] }, de
         </select>
       </label>
       ${status === "deleted" && deleted > 0
-        ? `<button type="button" class="btn danger docs-purge-all" data-action="docs-purge-all"${busy ? " disabled" : ""}>清空本库已删除资料</button>`
+        ? `<button type="button" class="btn danger docs-purge-all" data-action="docs-purge-all"${busy ? " disabled" : ""}>清空本库已删除原文</button>`
         : ""}
       ${showPager ? docsPager({ pageNo, pages, total, limit, fmtNumber, label: "顶部分页" }) : ""}
     </div>
@@ -476,35 +505,84 @@ function docsPager({ pageNo, pages, total, limit, fmtNumber, label }) {
   `;
 }
 
-function notes(state, { fmtNumber }) {
+const NOTE_KIND_LABEL = {
+  summary: "来源摘要", entity: "实体", concept: "概念", topic: "专题", note: "普通笔记",
+};
+
+function noteMatchesQuery(doc, query) {
+  const q = String(query ?? "").trim().toLowerCase();
+  if (q === "") return true;
+  const fields = [doc.title, doc.summary, doc.standardNo, ...(Array.isArray(doc.tags) ? doc.tags : [])];
+  for (const source of Array.isArray(doc.sourceDocs) ? doc.sourceDocs : []) {
+    fields.push(source.title, source.standardNo);
+  }
+  for (const source of Array.isArray(doc.sources) ? doc.sources : []) fields.push(source);
+  return fields.map((field) => String(field ?? "")).join(" ").toLowerCase().includes(q);
+}
+
+function notes(state, role, { fmtNumber }) {
   const page = state.notes ?? {};
-  const items = Array.isArray(page.items) ? page.items : [];
+  const roleLabel = role === "maintenance" ? "维护页" : "知识页";
+  const allItems = Array.isArray(page.items) ? page.items : [];
+  const roleItems = allItems.filter((doc) => (doc.noteRole === "maintenance" ? "maintenance" : "knowledge") === role);
+  const query = String(page.query ?? "");
+  const items = query.trim() === "" ? roleItems : roleItems.filter((doc) => noteMatchesQuery(doc, query));
   const total = Math.max(0, Math.round(Number(page.total) || 0));
   const loading = Boolean(page.loading);
   const error = String(page.error ?? "");
   if (loading && items.length === 0) {
-    return `<div class="panel"><h3>笔记</h3><div class="state note-state">加载中…</div></div>`;
+    return `<div class="panel"><h3>${roleLabel}</h3><div class="state note-state">加载中…</div></div>`;
   }
   if (error) {
-    return `<div class="panel"><h3>笔记</h3><p class="form-error">${escapeHtml(error)}</p></div>`;
+    return `<div class="panel"><h3>${roleLabel}</h3><p class="form-error">${escapeHtml(error)}</p></div>`;
   }
   if (total === 0) {
-    return `<div class="panel"><h3>笔记</h3><p class="muted">还没有笔记。在对话里用 kb_add_note 沉淀后，会显示在这里。</p></div>`;
+    const empty = role === "maintenance"
+      ? "还没有维护页。台账、更新复核、OCR 修复等维护记录会显示在这里。"
+      : "还没有知识页。用 kb_add_note 写入知识页后会显示在这里。";
+    return `<div class="panel"><h3>${roleLabel}</h3><p class="muted">${empty}</p></div>`;
   }
-  const capped = total > items.length;
+  const capped = query.trim() === "" && total > items.length;
+  const maintenance = role === "maintenance";
+  const head = maintenance
+    ? `<thead><tr><th>标题</th><th>摘要</th><th>更新</th></tr></thead>`
+    : `<thead><tr><th>标题</th><th>类型</th><th>来源文档</th><th>更新</th></tr></thead>`;
+  const searchPlaceholder = maintenance
+    ? "搜索维护页标题或摘要"
+    : "搜索标题、来源文档或标准号（如 14549）";
+  const toolbar = `
+    <div class="notes-tools">
+      <label class="search notes-search">
+        <input type="search" data-notes-query value="${escapeAttr(query)}" placeholder="${escapeAttr(searchPlaceholder)}" aria-label="搜索${roleLabel}" autocomplete="off" />
+      </label>
+      ${query.trim() === "" ? "" : `<button class="btn" type="button" data-notes-clear>清除搜索</button>`}
+    </div>`;
+  if (items.length === 0) {
+    return `
+      <div class="panel">
+        <div class="table-head"><h3>${roleLabel}</h3><span class="muted">共 ${fmtNumber(total)} 篇</span></div>
+        ${toolbar}
+        <div class="state docs-empty"><p>没有匹配的${roleLabel}${query.trim() === "" ? "" : `（${escapeHtml(query.trim())}）`}</p></div>
+      </div>`;
+  }
   return `
     <div class="panel">
       <div class="table-head">
-        <h3>笔记</h3>
-        <span class="muted">共 ${fmtNumber(total)} 篇</span>
+        <h3>${roleLabel}</h3>
+        <span class="muted">共 ${fmtNumber(total)} 篇${query.trim() === "" || total === items.length ? "" : ` · 匹配 ${fmtNumber(items.length)} 篇`}</span>
       </div>
-      <table class="table notes-table">
-        <thead><tr><th>标题</th><th>更新</th><th>摘要</th></tr></thead>
+      ${maintenance ? `<p class="muted note-role-hint">维护记录，不作为知识结论依据。</p>` : ""}
+      ${toolbar}
+      <table class="table notes-table note-role-${role}">
+        ${head}
         <tbody>
           ${items.map((doc) => `<tr>
             <td><button class="link" data-action="open-note" data-id="${escapeAttr(doc.id)}">${escapeHtml(doc.title)}</button></td>
+            ${maintenance ? "" : `
+            <td class="muted">${escapeHtml(NOTE_KIND_LABEL[doc.kind] ?? doc.kind ?? "—")}</td>
+            <td class="muted notes-sources">${sourceDocsLinks(doc, state.detail?.kb?.name ?? "", { limit: 6 }) || "—"}</td>`}
+            ${maintenance ? `<td class="muted notes-summary">${escapeHtml(snippet(doc.summary))}</td>` : ""}
             <td class="muted">${formatDate(doc.updatedAt)}</td>
-            <td class="muted notes-summary">${escapeHtml(snippet(doc.summary))}</td>
           </tr>`).join("")}
         </tbody>
       </table>
@@ -525,14 +603,22 @@ function log(text) {
 }
 
 function settings(kb) {
+  const kbType = kbTypeOf(kb);
   return `
     <div class="panel">
       <h3>库信息</h3>
+      <label class="field"><span>知识库类型</span>
+        <select id="kb-type" ${kb.readOnly ? "disabled" : ""}>
+          ${KB_TYPE_OPTIONS.map((item) => `<option value="${escapeAttr(item.value)}"${item.value === kbType ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}
+        </select>
+      </label>
+      <p class="muted">类型决定库的定位；“标准更新”页签只在“标准规范类”显示。</p>
       <label class="field"><span>简介</span><textarea id="kb-description" rows="3">${escapeHtml(kb.description)}</textarea></label>
       <label class="field"><span>标签（逗号分隔）</span><input id="kb-tags" value="${escapeAttr((kb.tags ?? []).join(", "))}" /></label>
       <label class="check"><input type="checkbox" id="kb-readonly" ${kb.readOnly ? "checked" : ""} /> 只读共享（查询/阅读/导出可用，禁止导入、编辑、删除、合并）</label>
       <button class="btn primary" data-action="save-meta" data-name="${escapeAttr(kb.name)}">保存设置</button>
     </div>
+    ${knowledgePolicyPanel(kb)}
     <div class="panel">
       <h3>重命名</h3>
       <label class="field"><span>新名称</span><input id="kb-rename" value="${escapeAttr(kb.name)}" ${kb.readOnly ? "disabled" : ""} /></label>
@@ -545,6 +631,34 @@ function settings(kb) {
       <button class="btn danger" data-action="archive-kb" data-name="${escapeAttr(kb.name)}" ${kb.readOnly ? "disabled" : ""}>归档这个库</button>
     </div>
   `;
+}
+
+/** 本库知识页策略：只写 kb.knowledgePolicy；基础模板本身不动。 */
+function knowledgePolicyPanel(kb) {
+  const policy = kb.knowledgePolicy;
+  if (!policy) {
+    return `<div class="panel"><h3>知识页策略</h3>
+      <p class="muted">请先在上方选择知识库类型并保存；保存后会自动复制该类型的基础策略到本库。</p>
+    </div>`;
+  }
+  const baseVersion = String(policy.baseVersion ?? "");
+  const inherited = policy.customized !== true;
+  const status = inherited ? `继承自 ${policy.baseType} v${baseVersion}` : `已自定义（基于 ${policy.baseType} v${baseVersion}）`;
+  const typeMismatch = kb.kbType && policy.baseType !== kb.kbType;
+  const older = policy.baseType === kb.kbType && baseVersion !== KB_POLICY_VERSION;
+  return `<div class="panel" id="knowledge-policy-panel">
+    <h3>知识页策略</h3>
+    <p class="muted">${escapeHtml(status)} · 基础模板最新 v${escapeHtml(KB_POLICY_VERSION)}。修改本库内容只写本库，不影响基础模板和其他库。</p>
+    ${typeMismatch ? `<p class="form-error">当前库类型为「${escapeHtml(kbTypeLabel(kb))}」，但本库策略仍基于「${escapeHtml(policy.baseType)}」；自定义策略不会因改类型自动覆盖。</p>` : ""}
+    ${older ? `<p class="form-error">本库基础版本是 v${escapeHtml(baseVersion)}，模板已有 v${escapeHtml(KB_POLICY_VERSION)}；不会静默改库，可检查后点“恢复当前类型基础策略”。</p>` : ""}
+    <label class="field"><span>本库知识页策略文本</span>
+      <textarea id="kb-policy" rows="16" ${kb.readOnly ? "disabled" : ""}>${escapeHtml(policy.text ?? "")}</textarea>
+    </label>
+    <div class="detail-actions">
+      <button class="btn primary" data-action="save-policy" data-name="${escapeAttr(kb.name)}" ${kb.readOnly ? "disabled" : ""}>保存本库策略</button>
+      <button class="btn" data-action="reset-policy" data-name="${escapeAttr(kb.name)}" ${kb.readOnly ? "disabled" : ""}>恢复当前类型基础策略</button>
+    </div>
+  </div>`;
 }
 
 function formatDate(value) {

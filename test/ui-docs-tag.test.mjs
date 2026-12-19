@@ -79,7 +79,7 @@ test("行内标签可点击并只显示前 3 个 +N", () => {
 
 test("标签筛选无结果显示清除标签", () => {
   const html = render({ total: 0, tag: "不存在", facets: { tags: [{ name: "不存在", count: 0 }] } });
-  assert.match(html, /没有匹配该标签的资料/);
+  assert.match(html, /没有匹配该标签的原文/);
   assert.match(html, /data-action="docs-tag-clear"/);
 });
 

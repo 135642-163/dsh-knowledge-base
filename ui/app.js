@@ -9,9 +9,11 @@ import {
   qualityActionLabel, qualityFilter, qualityFilterParams, qualitySelectionAll, qualitySelectionToggle,
 } from "./views/quality.js";
 import { attachDocsControls, createRequestGate } from "./docs-controls.js";
+import { attachNotesControls } from "./notes-controls.js";
 import { parsePreviewDeepLink } from "./deep-link.js";
 import { applyHighlights, mergeResults, searchParamsOf, searchStateFromQuery } from "./search-core.js";
 import { attachSearchControls } from "./search-controls.js";
+import { isStandardKb } from "./kb-types.js";
 import { renderSearch } from "./views/search.js";
 import { mountFind, renderFind } from "./views/find.js";
 import {
@@ -46,7 +48,7 @@ const state = {
     items: [], total: 0, offset: 0, limit: 50, query: "", appliedQuery: "", status: "",
     tag: "", facets: { tags: [] }, selected: [], busy: false, retrying: [],
   },
-  notes: { items: [], total: 0, loading: false, error: "" },
+  notes: { items: [], total: 0, loading: false, error: "", role: "", query: "" },
   quality: {
     loading: false, error: "", data: null,
     filter: "", group: "", offset: 0, limit: 50, query: "",
@@ -71,7 +73,7 @@ const state = {
     loading: false, error: "", result: null, importingUrl: "", importResult: null,
   },
   search: {
-    q: "", appliedQ: "", kb: "", tag: "", type: "", trust: "",
+    q: "", appliedQ: "", kb: "", tag: "", type: "", trust: "", role: "",
     results: [], total: 0, offset: 0, limit: 20, terms: [], engine: "none",
     indexBuilding: false, note: "", tookMs: 0, estimated: false,
     facets: { tags: [], types: [], trust: [] },
@@ -87,6 +89,7 @@ const detailGate = createRequestGate();
 const searchGate = createRequestGate();
 // 每次 render 重新挂载的工具栏控件；bind() 负责先 detach 上一份。
 let docsControls = null;
+let notesControls = null;
 let searchControls = null;
 // 左栏/顶栏共用的「设置」菜单：同一时间只开一个，固定定位避免被侧栏裁切。
 let settingsMenuNode = null;
@@ -162,6 +165,8 @@ function qualityDefaults() {
 }
 
 async function loadDetail(name, tab) {
+  if (tab === "notes") tab = "knowledge";
+  const isNotesTab = tab === "knowledge" || tab === "maintenance";
   const token = detailGate.begin();
   if (state.detail?.kb?.name !== name) {
     state.detail = null;
@@ -169,7 +174,7 @@ async function loadDetail(name, tab) {
       items: [], total: 0, offset: 0, limit: 50, query: "", appliedQuery: "", status: "",
       tag: "", facets: { tags: [] }, selected: [], busy: false, retrying: [],
     };
-    state.notes = { items: [], total: 0, loading: false, error: "" };
+    state.notes = { items: [], total: 0, loading: false, error: "", role: "", query: "" };
     state.quality = qualityDefaults();
   }
   // 离开资料 tab 时清空勾选；跨页/同页刷新时保留（loadCurrentDocs 只在搜索变化时清）。
@@ -180,7 +185,7 @@ async function loadDetail(name, tab) {
     state.quality.selectionGroup = "";
   }
   // 笔记 tab 先亮加载态再等列表：同库切 tab 时不会闪一下「还没有笔记」。
-  if (tab === "notes") state.notes = { ...state.notes, loading: true, error: "" };
+  if (isNotesTab) state.notes = { items: [], total: 0, loading: true, error: "", role: tab, query: "" };
   state.detailLoading = true;
   state.detailError = "";
   render();
@@ -188,7 +193,7 @@ async function loadDetail(name, tab) {
     const detail = await api.kb(name);
     if (!detailGate.isCurrent(token)) return { stale: true };
     state.detail = detail;
-    if (tab === "std") {
+    if (tab === "std" && isStandardKb(detail.kb)) {
       await loadStd(name);
       if (!detailGate.isCurrent(token)) return { stale: true };
     } else if (tab === "docs") {
@@ -199,7 +204,7 @@ async function loadDetail(name, tab) {
       const tag = String(state.docs.tag ?? "");
       const limit = docsPageSize(state.docs.limit);
       const offset = Math.max(0, Math.round(Number(state.docs.offset) || 0));
-      const docs = await api.docs(name, { offset, limit, query, status, tag });
+      const docs = await api.docs(name, { offset, limit, query, status, tag, role: "source" });
       if (!detailGate.isCurrent(token)
         || query !== String(state.docs.query ?? "")
         || status !== docsStatus(state.docs.status)
@@ -216,16 +221,19 @@ async function loadDetail(name, tab) {
         tag,
         facets: docs.facets ?? { tags: [] },
       };
-    } else if (tab === "notes") {
+    } else if (isNotesTab) {
       // 笔记列表与资料共用同一份详情 token：切库/切 tab 后在途响应自动作废。
+      const role = tab === "maintenance" ? "maintenance" : "knowledge";
       try {
-        const notes = await api.docs(name, { type: "note", limit: 200, offset: 0 });
+        const notes = await api.docs(name, { type: "note", role, limit: 200, offset: 0 });
         if (!detailGate.isCurrent(token)) return { stale: true };
         state.notes = {
           items: Array.isArray(notes.docs) ? notes.docs : [],
           total: Math.max(0, Math.round(Number(notes.total) || 0)),
           loading: false,
           error: "",
+          role,
+          query: "",
         };
       } catch (error) {
         if (!detailGate.isCurrent(token)) return { stale: true };
@@ -234,6 +242,8 @@ async function loadDetail(name, tab) {
           total: 0,
           loading: false,
           error: error instanceof ApiError ? error.message : String(error?.message ?? error),
+          role,
+          query: "",
         };
       }
     } else if (tab === "quality") {
@@ -508,6 +518,7 @@ async function loadSearch({ reset = true } = {}) {
     tag: String(state.search.tag ?? ""),
     type: String(state.search.type ?? ""),
     trust: String(state.search.trust ?? ""),
+    role: String(state.search.role ?? ""),
     limit: Math.max(1, Math.round(Number(state.search.limit) || 20)),
     offset: reset ? 0 : Math.max(0, Math.round(Number(state.search.offset) || 0)),
   };
@@ -584,6 +595,16 @@ async function openSearchResult(kb, id, page, terms = []) {
   } catch {
     showToast("资料不存在或已删除", "error");
   }
+}
+
+/** 显式引用关系点击（原文↔知识页、正文页码锚点；弹窗内也用 document 级委托）。 */
+function openRelatedTarget(target) {
+  const kb = String(target?.getAttribute?.("data-related-kb") ?? "");
+  const id = String(target?.getAttribute?.("data-related-id") ?? "");
+  const rawPage = Number(target?.getAttribute?.("data-related-page"));
+  const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : null;
+  if (!kb || !id) return;
+  void openSearchResult(kb, id, page, []);
 }
 
 /** 从结果卡片事件里取参数（标题链接与「打开原件」共用一套 data-*）。 */
@@ -1566,6 +1587,8 @@ function restoreFocus(identity) {
 function bind() {
   // 上一轮渲染的监听/定时器先摘掉，避免旧 DOM 上的过期闭包再触发一次请求。
   docsControls?.detach();
+  notesControls?.detach();
+  notesControls = null;
   searchControls?.detach();
   searchControls = null;
   // 资料列表的可信度下拉：change 事件单独处理（onclick 不会覆盖键盘选择）。
@@ -1701,9 +1724,10 @@ function bind() {
         },
       });
     } else if (action === "std-open") {
-      if (state.kbs.length === 0) { showToast("还没有知识库，先新建一个"); return; }
+      const standardKbs = state.kbs.filter(isStandardKb);
+      if (standardKbs.length === 0) { showToast("没有标准规范类知识库"); return; }
       openKbPickerModal({
-        kbs: state.kbs,
+        kbs: standardKbs,
         onPick: (name) => { window.location.hash = hrefForKb(name, "std"); },
       });
     } else if (action === "std-reload") {
@@ -2006,14 +2030,57 @@ function bind() {
       const description = app.querySelector("#kb-description")?.value ?? "";
       const tags = String(app.querySelector("#kb-tags")?.value ?? "").split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
       const readOnly = app.querySelector("#kb-readonly")?.checked === true;
+      const kbType = app.querySelector("#kb-type")?.value ?? "";
+      const saveMeta = async () => {
+        try {
+          await api.patchKb(target.dataset.name, { description, tags, readOnly, kbType });
+          showToast("知识库设置已保存");
+          const current = route();
+          await loadDetail(current.name, current.tab);
+        } catch (error) {
+          showToast(error instanceof ApiError ? error.message : String(error?.message ?? error), "error");
+        }
+      };
+      const beforeType = state.detail?.kb?.kbType ?? "";
+      if (kbType !== beforeType) {
+        openConfirmModal({
+          title: "修改知识库类型",
+          body: "类型会影响知识页策略与“标准更新”入口。未自定义的策略会跟随新类型的基础策略；已自定义的策略不会被自动覆盖，可在设置里手动恢复当前类型基础策略。",
+          confirmText: "修改类型并保存",
+          onConfirm: saveMeta,
+        });
+      } else {
+        await saveMeta();
+      }
+    } else if (action === "save-policy") {
+      const name = target.dataset.name;
+      const textValue = app.querySelector("#kb-policy")?.value ?? "";
+      if (!name) return;
+      if (String(textValue).trim() === "") { showToast("知识页策略不能为空", "error"); return; }
       try {
-        await api.patchKb(target.dataset.name, { description, tags, readOnly });
-        showToast("知识库设置已保存");
+        await api.patchKb(name, { policyText: textValue });
+        showToast("本库知识页策略已保存");
         const current = route();
-        await loadDetail(current.name, current.tab);
+        if (current.page === "detail" && current.name === name) await loadDetail(current.name, current.tab || "settings");
       } catch (error) {
         showToast(error instanceof ApiError ? error.message : String(error?.message ?? error), "error");
       }
+    } else if (action === "reset-policy") {
+      const name = target.dataset.name;
+      if (!name) return;
+      const kb = state.kbs.find((item) => item.name === name) || (state.detail?.kb?.name === name ? state.detail.kb : null);
+      const typeLabel = kb?.kbType || "当前";
+      openConfirmModal({
+        title: "恢复当前类型基础策略",
+        body: `将用「${typeLabel}」类型的基础策略覆盖本库知识页策略；本库的自定义文本会被替换（只影响这个库）。`,
+        confirmText: "恢复基础策略",
+        onConfirm: async () => {
+          await api.patchKb(name, { policyReset: true });
+          showToast("已恢复当前类型基础策略");
+          const current = route();
+          if (current.page === "detail" && current.name === name) await loadDetail(current.name, current.tab || "settings");
+        },
+      });
     } else if (action === "rename-kb-modal") {
       const current = route();
       const name = target.dataset.name || (current.page === "detail" ? current.name : "");
@@ -2128,6 +2195,7 @@ function bind() {
   }
   // 资料 tab：搜索（防抖 + 输入法安全）、每页条数、跳页、清除搜索、焦点恢复
   docsControls = attachDocsControls({ app, state, load: loadCurrentDocs });
+  notesControls = attachNotesControls({ app, state, rerender: render });
   // 检索页：搜索防抖/输入法/Enter、四个过滤、清除、加载更多；hash 用 replaceState 同步
   searchControls = attachSearchControls({
     app,
@@ -2283,6 +2351,13 @@ function boot() {
     void pollStd(current.name, stdToken);
   });
   window.addEventListener("pagehide", () => { clearStdTimer(); });
+  // 关系条/来源名/正文锚点：不放在 #app 的点击委托里，因为预览弹窗挂在 document.body。
+  document.addEventListener("click", (event) => {
+    const target = event.target?.closest?.("[data-related-open]");
+    if (!target) return;
+    event.preventDefault();
+    openRelatedTarget(target);
+  });
   const current = route();
   // 根目录是只读展示信息：与库列表并行取，晚到只在总览页补一次 render。
   const serverReady = loadServerInfo();

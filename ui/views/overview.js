@@ -1,24 +1,27 @@
 import { colorFor } from "../colors.js";
 import { statusBadges } from "./badges.js";
+import { isStandardKb, kbTypeLabel } from "../kb-types.js";
 
 export function renderOverview(state, { icons, fmtNumber }) {
   const kbs = state.kbs.filter((kb) => matches(kb, state));
-  const totalDocs = state.kbs.reduce((sum, kb) => sum + kb.docs.ready + kb.docs.importing + kb.docs.failed, 0);
-  const totalNotes = state.kbs.reduce((sum, kb) => sum + kb.docs.notes, 0);
+  const totalSources = state.kbs.reduce((sum, kb) => sum + countsOf(kb).sources, 0);
+  const totalKnowledge = state.kbs.reduce((sum, kb) => sum + countsOf(kb).knowledge, 0);
+  const totalMaintenance = state.kbs.reduce((sum, kb) => sum + countsOf(kb).maintenance, 0);
   const totalPages = state.kbs.reduce((sum, kb) => sum + (kb.pages ?? 0), 0);
   const totalPagesText = totalPages > 0 ? compact(totalPages) : "—";
   const totalChars = state.kbs.reduce((sum, kb) => sum + (kb.chars ?? 0), 0);
   const empty = state.kbs.filter((kb) => kb.docs.total === 0 || (kb.docs.ready + kb.docs.importing + kb.docs.failed) === 0).length;
+  const hasStandard = state.kbs.some((kb) => isStandardKb(kb));
   return `
     <section class="overview">
       <div class="overview-head">
         <div>
           <h1>知识库</h1>
-          <p class="muted">${fmtNumber(state.kbs.length)} 个库 · ${fmtNumber(totalDocs)} 篇有效文档 · ${fmtNumber(totalNotes)} 篇笔记 · ${totalPagesText} 页 · ${compact(totalChars)} 字</p>
+          <p class="muted">${fmtNumber(state.kbs.length)} 个库 · ${fmtNumber(totalSources)} 篇原文 · ${fmtNumber(totalKnowledge)} 篇知识页 · ${fmtNumber(totalMaintenance)} 篇维护页 · ${totalPagesText} 页 · ${compact(totalChars)} 字</p>
           ${rootLine(state)}
         </div>
         <div class="head-actions">
-          <button class="btn" data-action="std-open">标准更新</button>
+          ${hasStandard ? `<button class="btn" data-action="std-open">标准更新</button>` : ""}
           <button class="btn" data-action="upload">上传资料</button>
           <button class="btn" data-action="import-package">导入知识库包</button>
           <button class="btn" data-action="merge-kb">合并库</button>
@@ -58,7 +61,7 @@ function rootLine(state) {
 function matches(kb, state) {
   const query = state.query.trim().toLowerCase();
   if (query !== "") {
-    const haystack = [kb.name, kb.description, ...(kb.tags ?? [])].join(" ").toLowerCase();
+    const haystack = [kb.name, kb.kbType, kb.description, ...(kb.tags ?? [])].join(" ").toLowerCase();
     if (!haystack.includes(query)) return false;
   }
   const live = kb.docs.ready + kb.docs.importing + kb.docs.failed;
@@ -67,13 +70,24 @@ function matches(kb, state) {
   return true;
 }
 
+/** 原文 / 知识页 / 维护页计数：新接口给分项；旧接口只给 notes 时仍可降级显示。 */
+function countsOf(kb) {
+  const notes = Math.max(0, Number(kb?.docs?.notes) || 0);
+  const live = (Number(kb?.docs?.ready) || 0) + (Number(kb?.docs?.importing) || 0) + (Number(kb?.docs?.failed) || 0);
+  const knowledge = Number.isFinite(Number(kb?.docs?.knowledge)) ? Number(kb.docs.knowledge) : notes;
+  const maintenance = Number.isFinite(Number(kb?.docs?.maintenance)) ? Number(kb.docs.maintenance) : 0;
+  const sources = Number.isFinite(Number(kb?.docs?.sources)) ? Number(kb.docs.sources) : Math.max(0, live - notes);
+  return { sources, knowledge, maintenance };
+}
+
 function card(kb, { icons, fmtNumber }) {
-  const live = kb.docs.ready + kb.docs.importing + kb.docs.failed;
+  const counts = countsOf(kb);
   return `
     <article class="card" data-action="open-kb" data-name="${escapeAttr(kb.name)}" tabindex="0">
       <div class="card-top">
         <span class="dot" style="--dot:${colorFor(kb.name)}"></span>
         <h2>${escapeHtml(kb.name)}</h2>
+        <span class="badge kb-type-badge" title="知识库类型">${escapeHtml(kbTypeLabel(kb))}</span>
         ${kb.status === "empty" ? `<span class="badge">空库</span>` : ""}
         ${statusBadges(kb)}
         ${qualityBadge(kb)}
@@ -84,10 +98,11 @@ function card(kb, { icons, fmtNumber }) {
       <p class="desc">${kb.description ? escapeHtml(kb.description) : `<span class="muted">未填写简介</span>`}</p>
       ${tagRow(kb.tags)}
       <div class="stats">
-        <span><strong>${fmtNumber(live)}</strong> 篇</span>
+        <span><strong>${fmtNumber(counts.sources)}</strong> 原文</span>
+        <span><strong>${fmtNumber(counts.knowledge)}</strong> 知识页</span>
+        <span><strong>${fmtNumber(counts.maintenance)}</strong> 维护页</span>
         <span><strong>${Number(kb.pages) > 0 ? compact(kb.pages) : "—"}</strong> 页</span>
         <span><strong>${compact(kb.chars)}</strong> 字</span>
-        <span><strong>${fmtNumber(kb.docs.notes)}</strong> 笔记</span>
       </div>
       <div class="composition">
         ${trustBar(kb.trust)}

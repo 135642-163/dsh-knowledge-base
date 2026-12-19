@@ -20,7 +20,9 @@ const {
   officePreviewMode,
   previewKindFor,
   renderOfficeInstallState,
+  renderNoteAnchorHtml,
   renderPreviewBody,
+  renderPreviewRelations,
 } = await import("../ui/views/modals.js");
 
 const URLS = {
@@ -370,4 +372,47 @@ test("Office 安装完成后的载入提示可覆盖默认转换文案", () => {
   assert.match(html, /src="[^"]*preview\.pdf\?v=42"/);
   assert.match(html, /已安装，正在载入预览…/);
   assert.doesNotMatch(html, /正在转换原件/);
+});
+
+test("知识页正文 docId#pN 转成可点击来源，显示标准号与页码并保持转义", () => {
+  const doc = {
+    sourceDocs: [{ id: "abcdef123456", title: "测试来源标准", standardNo: "GB/T 1-2024", pages: [2] }],
+    linkedDocs: [{ id: "n2", title: "相关页面", noteRole: "knowledge" }],
+  };
+  const html = renderNoteAnchorHtml("值 | `abcdef123456#p2` | <b>x</b> `abcdef123456#p99` 无来源 `111111111111#p1` [[相关页面|别名页]] [[没解析]]", doc, "标准");
+  assert.match(html, /data-related-open/);
+  assert.match(html, /data-related-kb="标准"/);
+  assert.match(html, /data-related-id="abcdef123456"/);
+  assert.match(html, /data-related-page="2"/);
+  assert.match(html, />GB\/T 1-2024 第 2 页</);
+  assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
+  assert.doesNotMatch(html, /<b>x<\/b>/);
+  assert.match(html, /`111111111111#p1`/);
+  assert.match(html, /class="link relation-wikilink"[^>]*data-related-id="n2"[^>]*>别名页</);
+  assert.match(html, /\[\[没解析\]\]/);
+});
+
+test("预览顶部：知识页显示来源原文页码，原文显示可折叠相关知识页", () => {
+  const note = {
+    type: "note", noteRole: "knowledge",
+    sourceDocs: [{ id: "abcdef123456", title: "测试来源标准", standardNo: "GB/T 1-2024", pages: [2, 3] }],
+  };
+  const noteHtml = renderPreviewRelations("标准", note);
+  assert.match(noteHtml, /来源原文 1 篇/);
+  assert.match(noteHtml, /data-related-id="abcdef123456"/);
+  assert.match(noteHtml, /data-related-page="2"/);
+  assert.match(noteHtml, /data-related-page="3"/);
+
+  const source = {
+    type: "pdf-text",
+    relatedKnowledge: [{ id: "n1", title: "知识页一", pages: [2, 4] }],
+  };
+  const sourceHtml = renderPreviewRelations("标准", source);
+  assert.match(sourceHtml, /^<details class="preview-relations">/);
+  assert.match(sourceHtml, /相关知识页 1/);
+  assert.match(sourceHtml, /data-related-id="n1"/);
+  assert.match(sourceHtml, /data-related-page="4"/);
+
+  assert.equal(renderPreviewRelations("标准", { type: "pdf-text" }), "");
+  assert.equal(renderPreviewRelations("标准", { type: "note", sourceDocs: [] }), "");
 });

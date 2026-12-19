@@ -4,6 +4,8 @@ import { DOC_TRUST_LEVELS, docMetaUnchanged, parseDocTagsInput, summarySourceLab
 import { clampPage, withPageFragment } from "../deep-link.js";
 import { mountResize } from "../resizable.js";
 import { renderQualityPreviewBody } from "./quality.js";
+import { relatedKnowledgeLinks, sourceDocsLinks } from "../relations-html.js";
+import { KB_TYPE_OPTIONS } from "../kb-types.js";
 
 // 弹窗关闭统一走 closeOverlay：同时摘掉 Esc 监听并从栈里移除。
 // 预览弹窗叠在资料详情弹窗上时，只有最上层响应 Esc。
@@ -287,6 +289,13 @@ export function openCreateModal({ onCreated }) {
     <form class="modal-form">
       <h2>新建知识库</h2>
       <label class="field"><span>名称</span><input name="name" required maxlength="64" placeholder="例如：电气" /></label>
+      <label class="field"><span>知识库类型（必选）</span>
+        <select name="kbType" required>
+          <option value="">请选择类型…</option>
+          ${KB_TYPE_OPTIONS.filter((item) => item.value !== "").map((item) => `<option value="${escapeAttr(item.value)}">${escapeHtml(item.label)}</option>`).join("")}
+        </select>
+      </label>
+      <p class="muted">标准规范类会显示「标准更新」；其他类型不显示。之后可在库设置中修改。</p>
       <label class="field"><span>简介（可选）</span><textarea name="description" rows="3" maxlength="500" placeholder="这个库收录什么？"></textarea></label>
       <label class="field"><span>标签（可选，逗号分隔）</span><input name="tags" placeholder="电气, 一次, 二次" /></label>
       <p class="form-error" hidden></p>
@@ -302,12 +311,15 @@ export function openCreateModal({ onCreated }) {
     event.preventDefault();
     const data = new FormData(form);
     const name = String(data.get("name") ?? "").trim();
+    const kbType = String(data.get("kbType") ?? "").trim();
     if (name === "") { error.textContent = "请输入名称"; error.hidden = false; return; }
+    if (kbType === "") { error.textContent = "请选择知识库类型"; error.hidden = false; return; }
     const button = form.querySelector("button[type=submit]");
     button.disabled = true;
     try {
       await api.createKb({
         name,
+        kbType,
         description: String(data.get("description") ?? ""),
         tags: String(data.get("tags") ?? "").split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
       });
@@ -389,7 +401,7 @@ export function previewKindFor(doc) {
  * content 仅 note/text 需要：{ markdown, truncated } 或 { error }；
  * loadingText 覆盖 Office 转换中的提示（安装完成重新载入时用）。
  */
-export function renderPreviewBody({ kind, urls = {}, content, loadingText, page = null } = {}) {
+export function renderPreviewBody({ kind, urls = {}, content, loadingText, page = null, anchorHtml = "" } = {}) {
   const download = escapeAttr(urls.download ?? "");
   const pageNo = Number.isInteger(page) && page > 0 ? page : null;
   if (kind === "pdf") {
@@ -424,7 +436,7 @@ export function renderPreviewBody({ kind, urls = {}, content, loadingText, page 
     }
     const truncated = content?.truncated ? `<p class="muted">内容较长，仅显示前 2 MB。</p>` : "";
     const pageNote = pageNo ? `<p class="muted preview-page">该资料没有页码，已打开正文。</p>` : "";
-    return `${pageNote}<pre class="preview-text">${escapeHtml(content?.markdown ?? "")}</pre>${truncated}`;
+    return `${pageNote}<pre class="preview-text">${anchorHtml || escapeHtml(content?.markdown ?? "")}</pre>${truncated}`;
   }
   return `
     <div class="state preview-unsupported">
@@ -432,6 +444,60 @@ export function renderPreviewBody({ kind, urls = {}, content, loadingText, page 
       <a class="btn" href="${download}">下载原件</a>
     </div>
   `;
+}
+
+/**
+ * 知识页正文里的 `docId#pN` 变成可点击来源（显示来源标准号 + 页码）。
+ * 只有在来源文档能从 note.sourceDocs 解析出来时才替换；其它文本照常转义。
+ */
+export function renderNoteAnchorHtml(markdown, doc, kbName) {
+  const text = String(markdown ?? "");
+  const sources = new Map((Array.isArray(doc?.sourceDocs) ? doc.sourceDocs : []).map((source) => [source.id, source]));
+  const pattern = /`([0-9a-f]{12})#p?(\d+)`/g;
+  let out = "";
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    out += escapeHtml(text.slice(last, match.index));
+    const source = sources.get(match[1]);
+    const page = Math.max(0, Math.round(Number(match[2]) || 0));
+    if (!source || page < 1) {
+      out += escapeHtml(match[0]);
+    } else {
+      const label = `${source.standardNo || source.title || source.id} 第 ${page} 页`;
+      out += `<button type="button" class="link preview-content-anchor" data-related-open data-related-kb="${escapeAttr(kbName)}" data-related-id="${escapeAttr(match[1])}" data-related-page="${page}" title="${escapeAttr(`打开原文：${source.title} 第 ${page} 页`)}">${escapeHtml(label)}</button>`;
+    }
+    last = match.index + match[0].length;
+  }
+  out += escapeHtml(text.slice(last));
+  // [[相关页面]] wikilink：只替换能解析到知识页的目标（targetId 来自 linksOut）。
+  const linked = new Map((Array.isArray(doc?.linkedDocs) ? doc.linkedDocs : [])
+    .map((target) => [target.title, target]));
+  return out.replace(/\[\[([^\[\]\n]+)\]\]/g, (whole, inner) => {
+    const at = String(inner).indexOf("|");
+    const targetTitle = (at >= 0 ? inner.slice(0, at) : inner).trim();
+    const display = (at >= 0 ? inner.slice(at + 1) : inner).trim();
+    const target = linked.get(targetTitle);
+    if (!target) return whole;
+    return `<button type="button" class="link relation-wikilink" data-related-open data-related-kb="${escapeAttr(kbName)}" data-related-id="${escapeAttr(target.id)}" title="${escapeAttr(`打开知识页：${targetTitle}`)}">${escapeHtml(display || targetTitle)}</button>`;
+  });
+}
+
+/** 预览顶部的显式关系区：知识页显示来源原文；原文显示相关知识页（可折叠）。 */
+export function renderPreviewRelations(kbName, doc) {
+  if (doc?.type === "note") {
+    const count = Array.isArray(doc.sourceDocs) ? doc.sourceDocs.length : 0;
+    if (count === 0) return "";
+    return `<div class="preview-relations" aria-label="来源原文">
+      <strong>来源原文 ${count} 篇</strong>
+      <div>${sourceDocsLinks(doc, kbName, { pageButtons: true })}</div>
+    </div>`;
+  }
+  const count = Array.isArray(doc?.relatedKnowledge) ? doc.relatedKnowledge.length : 0;
+  if (count === 0) return "";
+  return `<details class="preview-relations">
+    <summary>相关知识页 ${count}</summary>
+    <div>${relatedKnowledgeLinks(doc, kbName, { pageButtons: true })}</div>
+  </details>`;
 }
 
 /**
@@ -577,6 +643,10 @@ export async function installOfficeEngineAndWait({
  */
 export function openPreviewModal({ name, doc, icons, initialPage = null, terms = [] } = {}) {
   const kind = previewKindFor(doc);
+  const roleLabel = doc?.type === "note"
+    ? (doc?.noteRole === "maintenance" ? "维护页" : "知识页")
+    : "原文";
+  const relationBlock = renderPreviewRelations(name, doc);
   const requestedPage = Number.isInteger(initialPage) && initialPage > 0 ? initialPage : null;
   const page = requestedPage ? clampPage(requestedPage, doc?.pages) : null;
   const keywords = Array.isArray(terms)
@@ -596,7 +666,8 @@ export function openPreviewModal({ name, doc, icons, initialPage = null, terms =
     : `<a class="btn" href="${escapeAttr(urls.download)}">下载原件</a>`;
   const node = overlay(`
     <div class="modal-form preview-form">
-      <h2>${escapeHtml(doc?.title ?? "原件预览")}</h2>
+      <h2><span class="badge role-badge">${roleLabel}</span> ${escapeHtml(doc?.title ?? "原件预览")}</h2>
+      ${relationBlock}
       ${pageNote}
       <div class="preview-body"><p class="state">加载中…</p></div>
       <div class="modal-actions">
@@ -686,7 +757,8 @@ export function openPreviewModal({ name, doc, icons, initialPage = null, terms =
 
   if (kind === "note" || kind === "text") {
     api.docContent(name, doc?.id ?? "").then((content) => {
-      paint(renderPreviewBody({ kind, urls, content, page }));
+      const anchorHtml = kind === "note" ? renderNoteAnchorHtml(content?.markdown, doc, name) : "";
+      paint(renderPreviewBody({ kind, urls, content, page, anchorHtml }));
     }).catch((failure) => {
       paint(renderPreviewBody({ kind, urls, content: { error: failure?.message ?? String(failure) }, page }));
     });

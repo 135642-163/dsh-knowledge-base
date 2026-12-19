@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  SEARCH_ROLE_OPTIONS,
   SEARCH_TRUST_OPTIONS,
   SEARCH_TYPE_OPTIONS,
   applyHighlights,
@@ -60,11 +61,13 @@ function makeState(search = {}) {
 // ---------------------------------------------------------------------------
 
 test("searchStateFromQuery 归一 hash 条件", () => {
-  assert.deepEqual(searchStateFromQuery({}), { q: "", kb: "", tag: "", type: "", trust: "" });
+  assert.deepEqual(searchStateFromQuery({}), { q: "", kb: "", tag: "", type: "", trust: "", role: "" });
   assert.deepEqual(searchStateFromQuery({ q: "  电压 ", kb: "标准", trust: "high" }), {
-    q: "电压", kb: "标准", tag: "", type: "", trust: "high",
+    q: "电压", kb: "标准", tag: "", type: "", trust: "high", role: "",
   });
   assert.equal(searchStateFromQuery({ trust: "HIGH" }).trust, "", "非法 trust 回落为空");
+  assert.equal(searchStateFromQuery({ role: "knowledge" }).role, "knowledge");
+  assert.equal(searchStateFromQuery({ role: "bogus" }).role, "", "非法 role 回落为空");
 });
 
 test("searchParamsOf 跳过空值、q 放最后并 trim", () => {
@@ -300,5 +303,30 @@ test("过滤控件回显当前条件，标签选项来自 facets", () => {
 test("可信度与类型选项表覆盖接口取值", () => {
   assert.deepEqual(SEARCH_TRUST_OPTIONS.map((item) => item.value), ["", "high", "medium", "low", "unknown"]);
   assert.ok(SEARCH_TYPE_OPTIONS.some((item) => item.value === "pdf-scanned"));
-  assert.ok(SEARCH_TYPE_OPTIONS.some((item) => item.value === "note"));
+  assert.ok(!SEARCH_TYPE_OPTIONS.some((item) => item.value === "note"));
+  assert.deepEqual(SEARCH_ROLE_OPTIONS.map((item) => item.value), ["", "source", "knowledge", "maintenance"]);
+});
+
+test("搜索卡片显示显式关系：原文相关知识页与知识页来源原文", () => {
+  const source = result({
+    docId: "s1", title: "GB/T 30137-2024 电能质量", standardNo: "GB/T 30137-2024", type: "pdf-text",
+    relatedKnowledge: [{ id: "n1", title: "电压暂降新旧版对照", pages: [1, 2] }],
+  });
+  const note = result({
+    docId: "n1", title: "电压暂降新旧版对照", type: "note", kind: "topic", noteRole: "knowledge",
+    page: null, clause: "", standardNo: "",
+    sourceDocs: [{ id: "s1", title: "GB/T 30137-2024 电能质量", standardNo: "GB/T 30137-2024", pages: [1, 2] }],
+  });
+  const html = renderSearch(makeState({
+    q: "电压暂降", appliedQ: "电压暂降", total: 2, results: [source, note],
+  }), { icons, fmtNumber });
+  assert.match(html, /相关知识页 1/);
+  assert.match(html, /data-related-open/);
+  assert.match(html, /data-related-id="n1"/);
+  assert.match(html, /data-related-id="s1"/);
+  assert.match(html, /data-related-page="1"/);
+  assert.match(html, /来源原文/);
+  assert.match(html, /GB\/T 30137-2024 电能质量[\s\S]*?第 1、2 页/);
+  assert.match(html, /打开知识页/);
+  assert.match(html, /查看原文/);
 });

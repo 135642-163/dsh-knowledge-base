@@ -68,6 +68,7 @@ test("note stores kind/tags/sources and backlinks resolve both ways", async () =
     );
     assert.equal(note.updated, false);
     assert.equal(note.kind, "topic");
+    assert.equal(note.noteRole, "knowledge");
     assert.deepEqual(note.tags, ["治理", "电能质量"]);
     assert.deepEqual(note.sources, [`${docId}#p2`]);
 
@@ -75,6 +76,7 @@ test("note stores kind/tags/sources and backlinks resolve both ways", async () =
     const doc = manifest.docs.find((d) => d.id === note.docId);
     assert.equal(doc.type, "note");
     assert.equal(doc.kind, "topic");
+    assert.equal(doc.noteRole, "knowledge");
     assert.deepEqual(doc.tags, ["治理", "电能质量"]);
     assert.deepEqual(doc.sources, [`${docId}#p2`]);
     assert.deepEqual(doc.linksOut, [docId]);
@@ -93,6 +95,41 @@ test("note stores kind/tags/sources and backlinks resolve both ways", async () =
     assert.equal(sourceRead.backlinks[0].title, "电能质量治理要点");
     const sourceText = tools.get("kb_read").output.render({}, sourceRead)[0].text;
     assert.match(sourceText, /被引用：电能质量治理要点/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("kb_add_note supports noteRole=maintenance; updates preserve it; invalid role is rejected", async () => {
+  const { root, tools, exec, kbDir } = await setup();
+  try {
+    const page = await tools.get("kb_add_note").execute(
+      { kb: "测试库", title: "知识页", content: "正文。", kind: "topic" },
+      exec,
+    );
+    assert.equal(page.noteRole, "knowledge");
+
+    const maintenance = await tools.get("kb_add_note").execute(
+      { kb: "测试库", title: "维护台账", content: "台账。", kind: "note", noteRole: "maintenance" },
+      exec,
+    );
+    assert.equal(maintenance.noteRole, "maintenance");
+
+    const updated = await tools.get("kb_add_note").execute(
+      { kb: "测试库", title: "维护台账", content: "台账更新。", kind: "note" },
+      exec,
+    );
+    assert.equal(updated.noteRole, "maintenance");
+    const manifest = await readManifest(kbDir);
+    assert.equal(manifest.docs.find((d) => d.id === maintenance.docId).noteRole, "maintenance");
+
+    await assert.rejects(
+      () => tools.get("kb_add_note").execute(
+        { kb: "测试库", title: "坏角色", content: "x", noteRole: "governance" },
+        exec,
+      ),
+      /noteRole 取值无效/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

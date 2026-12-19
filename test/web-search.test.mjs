@@ -332,3 +332,28 @@ test("单库检索失败不阻断其他库（note 记录库名、不带路径）
   assert.ok(!json.note.includes(env.kbRoot), "note 不能带绝对路径");
   assert.deepEqual([...json.kbs].sort(), [KB, KB2].sort());
 }));
+
+test("搜索结果带显式关系：原文 relatedKnowledge；知识页 sourceDocs", { skip: !hasSqlite }, () => withSetup(async (env) => {
+  const manifest = await readManifest(env.dir);
+  manifest.docs.push({
+    id: "n1", title: "风电电压偏差知识页", type: "note", kind: "topic", noteRole: "knowledge",
+    status: "ready", pages: 1, chars: 80, trust: "medium", tags: ["新能源"],
+    sources: ["d1#p1", "d1#p3"], summary: "风电电压偏差知识页", updatedAt: "2026-12-19T00:00:00.000Z",
+  });
+  await writeFile(join(env.dir, "kb.json"), JSON.stringify(manifest), "utf8");
+  await writeDoc(env.dir, "n1", "风电电压偏差知识页", "### 第 1 页\n风电场应满足电压偏差要求，见来源。");
+
+  const rg = realSpawn();
+  const { res, json } = await call(optsOf(env, { spawn: rg.spawn }), makeReq({ url: searchUrl({ q: "电压偏差" }) }));
+  assert.equal(res.status, 200);
+  const source = json.results.find((item) => item.docId === "d1");
+  assert.ok(source, "原文结果必须存在");
+  assert.equal(source.relatedKnowledge.length, 1);
+  assert.deepEqual(source.relatedKnowledge[0], { id: "n1", title: "风电电压偏差知识页", pages: [1, 3] });
+  const note = json.results.find((item) => item.docId === "n1");
+  assert.ok(note, "知识页结果必须存在");
+  assert.equal(note.noteRole, "knowledge");
+  assert.equal(note.kind, "topic");
+  assert.equal(note.sourceDocs[0].id, "d1");
+  assert.deepEqual(note.sourceDocs[0].pages, [1, 3]);
+}));

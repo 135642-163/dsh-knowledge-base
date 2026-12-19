@@ -185,6 +185,7 @@ button { font: inherit; color: inherit; }
 .card-top h2 { font-size: 16px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-more { margin-left: auto; color: var(--muted); }
 .badge { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; }
+.kb-type-badge { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); white-space: nowrap; }
 .badge.warn { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 .desc { margin: 0; color: var(--muted); min-height: 34px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .stats { display: flex; gap: 12px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
@@ -393,6 +394,24 @@ body.embed .side-foot a[target="_blank"] { display: none; }
 .table-head h3 { margin: 0; font-size: 15px; }
 .note-state { padding: 30px 20px; }
 .notes-table .notes-summary { max-width: 520px; overflow-wrap: anywhere; }
+.notes-table td:last-child, .notes-table th:last-child { white-space: nowrap; width: 1%; }
+.notes-table.note-role-knowledge td:nth-child(2), .notes-table.note-role-knowledge th:nth-child(2) {
+  white-space: nowrap; width: 1%;
+}
+.notes-table.note-role-knowledge .notes-sources { min-width: 220px; width: 42%; }
+.relation-source-item, .relation-note-item { display: block; line-height: 1.45; overflow-wrap: anywhere; }
+.relation-pages { white-space: normal; }
+.relation-page { font: inherit; padding: 0 1px; }
+.relation-more { margin-left: 4px; }
+.doc-relations { margin-top: 4px; font-size: 12px; line-height: 1.55; }
+.preview-relations { margin: 2px 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font-size: 13px; }
+.preview-relations > summary { cursor: pointer; font-weight: 600; }
+.preview-relations .relation-source-item, .preview-relations .relation-note-item { margin-top: 6px; }
+.preview-content-anchor { white-space: normal; }
+.notes-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 12px; }
+.notes-tools .search.notes-search { flex: 1 1 280px; max-width: 520px; }
+.notes-tools .search.notes-search input { width: 100%; min-width: 0; }
+.note-role-hint { margin: -2px 0 8px; font-size: 12px; }
 
 /* 原件预览弹窗 */
 .modal.preview-modal { width: min(1080px, 92vw); max-height: 92vh; }
@@ -545,6 +564,9 @@ body.embed .side-foot a[target="_blank"] { display: none; }
   word-break: break-word; flex: 1; min-width: 0;
 }
 .search-card-title:hover { text-decoration: underline; }
+.search-card-title .role-badge { margin-right: 6px; vertical-align: 1px; }
+.role-badge { font-weight: 500; }
+.role-badge.role-maintenance { opacity: .7; }
 .search-card-badges { display: inline-flex; gap: 6px; flex: none; }
 .search-card-meta { margin: 6px 0 0; font-size: 12px; }
 .search-card-snippet { margin: 8px 0 0; line-height: 1.6; word-break: break-word; }

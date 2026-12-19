@@ -143,3 +143,24 @@ test("总览页只读展示知识库根目录", () => {
   assert.match(html, /<code class="root-path" title="[^"]*kbRoot[^"]*">\/srv\/知识库<\/code>/);
   assert.match(render([], { server: { kbRoot: "/srv/知识库" } }), /class="root-path"/);
 });
+
+test("库卡片显示 kbType 徽标（未分类兜底），并可用类型做名称检索", () => {
+  const html = render([
+    makeKb({ name: "标准", kbType: "标准规范类" }),
+    makeKb({ name: "其他", kbType: "" }),
+  ]);
+  assert.match(html, /kb-type-badge[^>]*>标准规范类</);
+  assert.match(html, /kb-type-badge[^>]*>未分类</);
+  const byType = render([makeKb({ name: "电学", kbType: "书籍手册类" })], { query: "书籍手册类" });
+  assert.match(byType, /电学/);
+});
+
+test("总览的“标准更新”按钮只在该页有标准规范类时出现", () => {
+  const onlyBooks = render([makeKb({ name: "电力电子", kbType: "书籍手册类" })]);
+  assert.doesNotMatch(onlyBooks, /data-action="std-open"/);
+  const withStandard = render([
+    makeKb({ name: "电力电子", kbType: "书籍手册类" }),
+    makeKb({ name: "标准", kbType: "标准规范类" }),
+  ]);
+  assert.match(withStandard, /data-action="std-open"/);
+});

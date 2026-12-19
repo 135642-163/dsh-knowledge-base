@@ -39,6 +39,7 @@ export function hrefForSearch(params = {}) {
   if (params.tag) query.set("tag", String(params.tag));
   if (params.type) query.set("type", String(params.type));
   if (params.trust) query.set("trust", String(params.trust));
+  if (params.role) query.set("role", String(params.role));
   const q = String(params.q ?? "").trim();
   if (q !== "") query.set("q", q);
   const value = query.toString();

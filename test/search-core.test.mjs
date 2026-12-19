@@ -69,7 +69,7 @@ test("validateQuery 拒绝空词与超长，接受 trim 后的词", () => {
 });
 
 test("normalizeSearchFilters 默认值与夹取", () => {
-  assert.deepEqual(normalizeSearchFilters({}), { tag: "", type: "", trust: "", limit: 20, offset: 0 });
+  assert.deepEqual(normalizeSearchFilters({}), { tag: "", type: "", trust: "", role: "", limit: 20, offset: 0 });
   assert.equal(SEARCH_LIMITS.maxLimit, 50);
   const clamped = normalizeSearchFilters({ limit: 999, offset: -5 });
   assert.equal(clamped.limit, SEARCH_LIMITS.maxLimit);
@@ -79,6 +79,11 @@ test("normalizeSearchFilters 默认值与夹取", () => {
   assert.equal(normalizeSearchFilters({ tag: "  并网 " }).tag, "并网");
   assert.equal(normalizeSearchFilters({ type: " pdf-text " }).type, "pdf-text");
   assert.equal(normalizeSearchFilters({ trust: "high" }).trust, "high");
+  assert.equal(normalizeSearchFilters({ role: "knowledge" }).role, "knowledge");
+  assert.throws(() => normalizeSearchFilters({ role: "note" }), (error) => {
+    assert.equal(error.code, "INVALID_ARGS");
+    return true;
+  });
   assert.throws(() => normalizeSearchFilters({ trust: "HIGH" }), (error) => {
     assert.equal(error.code, "INVALID_ARGS");
     return true;
@@ -204,6 +209,25 @@ test("matchesFilters 标签精确匹配（不是子串）、类型与可信度",
   assert.equal(matchesFilters(d1, { tag: "", type: "docx", trust: "" }), false);
   assert.equal(matchesFilters(d2, { tag: "", type: "", trust: "high" }), false);
   assert.equal(matchesFilters(d2, { tag: "", type: "", trust: "" }), true);
+});
+
+test("检索结果带 noteRole，可按 原文/知识页/维护页 筛选", () => {
+  const docs = [
+    { id: "s1", title: "原文一", type: "pdf-text", trust: "high", tags: [] },
+    { id: "k1", title: "知识页一", type: "note", kind: "topic", noteRole: "knowledge", trust: "medium", tags: [] },
+    { id: "m1", title: "维护页一", type: "note", kind: "note", noteRole: "maintenance", trust: "medium", tags: [] },
+  ];
+  const [source, knowledge, maintenance] = groupHitsByDoc(
+    [hit("s1"), hit("k1"), hit("m1")], { docs, kb: KB },
+  );
+  assert.equal(source.noteRole, "source");
+  assert.equal(knowledge.noteRole, "knowledge");
+  assert.equal(knowledge.kind, "topic");
+  assert.equal(maintenance.noteRole, "maintenance");
+  assert.equal(matchesFilters(knowledge, { role: "knowledge" }), true);
+  assert.equal(matchesFilters(knowledge, { role: "maintenance" }), false);
+  assert.equal(matchesFilters(maintenance, { role: "maintenance" }), true);
+  assert.equal(matchesFilters(source, { role: "source" }), true);
 });
 
 test("facetsOf 统计过滤前结果，按 count 降序、name 升序，最多 20 项", () => {

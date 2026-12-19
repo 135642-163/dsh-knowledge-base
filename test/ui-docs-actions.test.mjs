@@ -168,7 +168,7 @@ test("有已删除资料时才显示「已删除」筛选，选中时高亮", ()
 
 test("已删除筛选无结果时给出专门空状态", () => {
   const html = render({ total: 0, status: "deleted" });
-  assert.match(html, /没有已删除的资料/);
+  assert.match(html, /没有已删除的原文/);
   assert.match(html, /data-docs-status="deleted"/);
 });
 
@@ -183,11 +183,11 @@ test("已删除筛选且有回收站内容时显示「清空本库已删除资�
   assert.doesNotMatch(filtered, /docs-purge-all/);
 
   const shown = render({ items: [deletedRow], total: 1, status: "deleted" }, withDeleted);
-  assert.match(shown, /class="btn danger docs-purge-all" data-action="docs-purge-all">清空本库已删除资料/);
+  assert.match(shown, /class="btn danger docs-purge-all" data-action="docs-purge-all">清空本库已删除原文/);
 
   // 已删除筛选无结果（搜索词过滤）但库里仍有回收站内容时，工具栏仍保留入口。
   const noResult = render({ total: 0, status: "deleted", query: "找不到", appliedQuery: "找不到" }, withDeleted);
-  assert.match(noResult, /没有匹配的资料/);
+  assert.match(noResult, /没有匹配的原文/);
   assert.match(noResult, /data-action="docs-purge-all"/);
 
   const busy = render({ items: [deletedRow], total: 1, status: "deleted", busy: true }, withDeleted);

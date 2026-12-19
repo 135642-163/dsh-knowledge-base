@@ -18,6 +18,15 @@ export const SEARCH_TRUST_OPTIONS = Object.freeze([
   { value: "unknown", label: "未标注" },
 ]);
 
+export const SEARCH_ROLE_OPTIONS = Object.freeze([
+  { value: "", label: "全部内容" },
+  { value: "source", label: "原文" },
+  { value: "knowledge", label: "知识页" },
+  { value: "maintenance", label: "维护页" },
+]);
+
+const ROLE_VALUES = new Set(SEARCH_ROLE_OPTIONS.map((item) => item.value).filter(Boolean));
+
 export const SEARCH_TYPE_OPTIONS = Object.freeze([
   { value: "", label: "全部类型" },
   { value: "pdf-text", label: "PDF（文字版）" },
@@ -32,7 +41,6 @@ export const SEARCH_TYPE_OPTIONS = Object.freeze([
   { value: "epub", label: "EPUB" },
   { value: "markdown", label: "Markdown" },
   { value: "text", label: "纯文本" },
-  { value: "note", label: "笔记" },
 ]);
 
 const TRUST_VALUES = new Set(SEARCH_TRUST_OPTIONS.map((item) => item.value).filter(Boolean));
@@ -42,22 +50,25 @@ const ENGINE_LABEL = { fts: "条款索引", rg: "全文回退", mixed: "混合�
 /** 从 hash 的 query 归一检索条件；非法 trust 直接忽略（不把脏值发给服务端）。 */
 export function searchStateFromQuery(query = {}) {
   const trust = String(query?.trust ?? "").trim();
+  const role = String(query?.role ?? "").trim();
   return {
     q: String(query?.q ?? "").trim(),
     kb: String(query?.kb ?? "").trim(),
     tag: String(query?.tag ?? "").trim(),
     type: String(query?.type ?? "").trim(),
     trust: TRUST_VALUES.has(trust) ? trust : "",
+    role: ROLE_VALUES.has(role) ? role : "",
   };
 }
 
-/** 检索条件 -> hash query string（顺序固定：kb/tag/type/trust/q）。 */
+/** 检索条件 -> hash query string（顺序固定：kb/tag/type/trust/role/q）。 */
 export function searchParamsOf(state = {}) {
   const query = new URLSearchParams();
   if (state.kb) query.set("kb", String(state.kb));
   if (state.tag) query.set("tag", String(state.tag));
   if (state.type) query.set("type", String(state.type));
   if (state.trust) query.set("trust", String(state.trust));
+  if (state.role) query.set("role", String(state.role));
   const q = String(state.q ?? "").trim();
   if (q !== "") query.set("q", q);
   return query.toString();

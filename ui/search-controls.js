@@ -102,6 +102,11 @@ export function attachSearchControls({
       if (key === "") return;
       if (!state.search) state.search = {};
       state.search[key] = String(select?.value ?? "");
+      if (key === "role" && state.search.role && state.search.role !== "source" && state.search.type) {
+        state.search.type = "";
+        const typeSelect = filters.find((node) => node?.dataset?.searchFilter === "type");
+        if (typeSelect) typeSelect.value = "";
+      }
       void apply({ reset: true });
     });
   }
@@ -110,7 +115,7 @@ export function attachSearchControls({
   on(clear, "click", () => {
     if (!state.search) state.search = {};
     state.search.q = "";
-    for (const key of ["kb", "tag", "type", "trust"]) state.search[key] = "";
+    for (const key of ["kb", "tag", "type", "trust", "role"]) state.search[key] = "";
     if (query) query.value = "";
     for (const select of filters) select.value = "";
     void apply({ reset: true, focusAfter: true });
