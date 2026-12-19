@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createImportWorkerRunner, jobOwnerId, prepareImportArgs } from "../lib/import-job.js";
+import { createImportWorkerRunner, jobOwnerId, prepareImportArgs, toHostJobOutcome } from "../lib/import-job.js";
 import { createKb } from "../lib/kbmeta.js";
 
 /**
@@ -209,4 +209,49 @@ test("jobOwnerId: owner 必须是 agent/session id 字符串", () => {
   assert.equal(jobOwnerId({ id: "  sess-3  " }), "sess-3");
   assert.equal(jobOwnerId({ session: { id: "sess-4" } }), "");
   assert.equal(jobOwnerId(undefined), "");
+});
+
+test("outputSource 按绝对字节偏移拉取 stdout；宿主 JobSpec.output 可消费", async () => {
+  const ctx = await setup();
+  try {
+    const argsFile = await prepareArgs(ctx);
+    const runner = createImportWorkerRunner({
+      spawn: fakeSpawn({ stdout: "KB:START begin\nKB:OK done\n" }),
+      dir: ctx.dir,
+      argsFile,
+      reportFile: ctx.reportFile,
+      fileCount: 1,
+      kb: ctx.kb,
+    });
+    // spawn 之前读取是空增量，不能推进调用方的 offset。
+    assert.deepEqual(runner.outputSource.read(0), { text: "", nextOffset: 0, lossy: false });
+    assert.equal(runner.outputSource.channel, "stdout");
+    const task = runner.run();
+    const first = runner.outputSource.read(0);
+    assert.match(first.text, /KB:START/);
+    assert.equal(first.nextOffset, Buffer.byteLength("KB:START begin\nKB:OK done\n"));
+    // readFrom 不消费游标：同一偏移重复读取得到同一份文本。
+    assert.equal(runner.outputSource.read(0).text, first.text);
+    await task.done;
+  } finally {
+    await rm(ctx.root, { recursive: true, force: true });
+  }
+});
+
+test("toHostJobOutcome: DSH JobOutcome 只用 completed/failed/killed", () => {
+  assert.deepEqual(
+    toHostJobOutcome({ status: "completed", detail: "全部完成", exitCode: 0, report: { ok: 1 } }),
+    { status: "completed", detail: "全部完成", exitCode: 0 },
+  );
+  assert.deepEqual(
+    toHostJobOutcome({ status: "cancelled", detail: "已取消", exitCode: null }),
+    { status: "killed", detail: "已取消" },
+  );
+  assert.deepEqual(
+    toHostJobOutcome({ status: "failed", detail: "部分失败", exitCode: 3 }),
+    { status: "failed", detail: "部分失败", exitCode: 3 },
+  );
+  const unknown = toHostJobOutcome({ status: "weird", detail: "状态异常" });
+  assert.equal(unknown.status, "failed");
+  assert.equal(unknown.detail, "状态异常");
 });

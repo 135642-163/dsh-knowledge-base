@@ -33,7 +33,7 @@
 | `kb_rename` | 重命名知识库（`kb` 必填，须在本会话范围内） |
 
 大文件（如整本扫描书）导入自动转为**后台任务**，与内置 `job_list` / `job_output` 联动查看进度；
-取消后台任务会在 `job_output` 中显示为 cancelled。后台任务会写逐文件统计：
+取消后台任务时 `job_output` 显示为 `killed`（工作台自己的任务列表仍显示 `cancelled`）。后台任务会写逐文件统计：
 **只要有文件失败，任务状态就是 `failed`（详情写明“部分失败：成功 X，失败 Y”）**，不再把部分失败显示成完成。
 长任务每 60 秒刷新一次 `heartbeatAt`（不改文档 `updatedAt`）；进程崩溃后，残留的 `.lock`
 带 owner PID，下一个操作可在 PID 消失且锁超过 60 秒时快速回收，不必等满 30 分钟。
@@ -172,10 +172,10 @@ exports/                   导出产物
 
 ### CI / E2E
 
-- `.github/workflows/ci.yml` 两个 job：
-  - `unit`（ubuntu-latest）：`npm ci` → `npm run typecheck` → `npm test`。
-  - `e2e`（macos-14，手动）：安装 `@deepseek-ai/dsh@0.2.1-rc.2` → 用临时 `DSH_HOME` 首次启动 `dsh web` 生成 profile →
-    用 `install-to-machine.sh` 注册本仓库 → 安装 Playwright WebKit → 跑 `npm run test:e2e`；失败时上传
+- `.github/workflows/ci.yml` 三个 job：
+  - `unit`（ubuntu-latest，Node 24.22.3）：`npm ci` → `npm run typecheck` → `npm test`。
+  - `e2e`（自托管 macOS，手动 `run_e2e=true`）：使用 runner 上已安装的 `dsh`（0.44.0 验证于 DSH 0.3.0-rc.4）
+    与已配置 profile → 安装 Playwright WebKit → 跑 `npm run test:e2e`；失败时上传
     `test/e2e/.artifacts`（目录以 `.` 开头，workflow 用 `include-hidden-files: true` 才会收集）。
   - `e2e-windows`（自托管 Windows，手动 `run_e2e_windows=true`）：`dsh.cmd` + Chromium，
     跑同一套件；需 runner 有可用 profile。
@@ -339,6 +339,26 @@ assistant 文本注解槽，替换 `assistant-step` 会 shadow 官方 Markdown �
 - 不依赖章节标题，因为扫描件常把「总则」拆成两行或 OCR 成「总点则」；有「1 范围」时仍优先用范围章节。
 - 新增 3 个回归测试：总则式 OCR 拆行、下一章/目录截断、有「1 范围」时优先范围章节。
 - 生产库中 `DL/T 5033-2023`（56092ac1f69a）已用 `kb_describe` 补摘要；本修复保证以后同类标准不再留空。
+
+## 0.44.0 适配 DSH 0.3.0-rc.4：React 19、webStartup 与后台任务协议（2026-12-19）
+
+- **DSH 兼容声明**：`peerDependencies["@deepseek-ai/dsh-tools"]` 放宽到 `>=0.1.0-rc.6 <0.4.0`；
+  `devDependencies` 锁定 `@deepseek-ai/dsh-tools@0.3.0-rc.4` 作为回归基线（lockfile 里的
+  DSH 依赖队列随之更新为 0.3.0-rc.4，`cordis` 4.2.1），直接依赖的 `@deepseek-ai/schemastery`
+  升到 `^3.20.1`。旧范围 `<0.3.0` 虽然靠 semver 预发布顺序能放行 `0.3.0-rc.4`，但会拒绝 0.3.0 正式版。
+- **客户端 React 19**：`react` / `react-dom` 升到 `^19.3.1`，`@types/react` `~19.3.4`、
+  `@types/react-dom` `~19.3.0`；客户端 bundle 继续把 React 外置、由宿主模块表提供 React 19。
+  typecheck 与 `npm run build:client` 均通过。
+- **受信任的非回环主机**：`trustedHostsOf()` 改读 DSH 0.2.1-alpha.1+ 的
+  `webStartup.trustedHosts`，保留 `webRuntime` 回退兼容旧宿主。修复通过 `--trusted-host`
+  访问 `/kb` 时被插件自身 Host/Origin 围栏误判 403 的问题（回环地址不受影响）。
+- **后台导入/重解析与内置 `job_output`**：给 `ctx.jobs.start()` 传 `JobSpec.output`
+  输出拉取源，把 worker 的 `KB:START` / `KB:PROGRESS` / `KB:OK` 等 stdout 进度送进宿主输出环；
+  交给宿主的 `done` 结果映射为 DSH `JobOutcome`（`completed` / `failed` / `killed`），
+  取消时从内部的 `cancelled` 映射为 `killed`；工作台自己的任务列表仍是 `cancelled`。
+- **CI**：`setup-node` 从 22 升到 24.22.3（DSH 0.3 最低 Node 版本）。
+- 测试 1533 → **1536**（1532 通过、4 跳过）：新增 `outputSource` 绝对偏移读取、`toHostJobOutcome`
+  状态映射、`trustedHostsOf` 新旧服务回退 3 个用例。
 
 ## 0.43.5 升级检查：远端超时重试一次，未知不再显示为「否」（2026-12-19）
 
@@ -1650,8 +1670,8 @@ bundle 只依赖宿主提供的 React，不打包第二份 React；`package.json
 
 - **包名/loader id 改名**：`dsh-knowledge-wiki` / `knowledge-wiki`，避免与已收录的
   `htcqp802/dsh-knowledge-base` 撞名；仓库名仍是 `135642-163/dsh-knowledge-base`。
-- **兼容 DSH 0.2.x**：`peerDependencies` 放宽到 `>=0.1.0-rc.6 <0.3.0`；
-  已用 `dsh-tools@0.2.1-rc.2` 跑完整测试。
+- **兼容 DSH 0.2.x / 0.3.x**：`peerDependencies` 放宽到 `>=0.1.0-rc.6 <0.4.0`；
+  0.44.0 已用 `dsh-tools@0.3.0-rc.4` 跑完整测试（见下方 0.44.0）。
 - **免 build script 安装**：`tesseract.js` 的 postinstall（OpenCollective 提示）会触发
   pnpm 的 build 审批、导致一键安装失败；改为把其 `src/` vendored 到 `vendor/tesseract`
   （Apache-2.0，保留 LICENSE），依赖只剩无 postinstall 的 `tesseract.js-core` 等。
@@ -2115,8 +2135,8 @@ npm run test:e2e      # 自托管临时 DSH web 宿主并跑完整流程
   走同一套 OCR。CEB/CEBX（方正阿帕比）是私有二进制，插件不做解析，需先转成 PDF。
 - OCR 并发数与 DPI 按本机 CPU 核数/内存自适应（见配置表），无需手工按机器调参；
   rapidocr/tesserocr 后端为常驻进程帧协议，模型只加载一次。
-- 后台导入 = 子进程 worker + harness 原生 jobs 服务（`ctx.jobs`），可取消（显示为
-  cancelled）、可流式看进度；worker 支持 `@json文件` 方式传参，避免 Windows 命令行
+- 后台导入 = 子进程 worker + harness 原生 jobs 服务（`ctx.jobs`），可取消（宿主
+  `job_output` 状态为 `killed`，工作台为 `cancelled`）、可流式看进度；worker 支持 `@json文件` 方式传参，避免 Windows 命令行
   长度/引号截断。
 - 所有写入经暂存目录原子提交；清单更新带目录锁，支持并发安全；同一文档 30 分钟内的
   重复导入自动跳过；插件加载时会自动清扫崩溃遗留的 `import-tmp` 暂存目录。

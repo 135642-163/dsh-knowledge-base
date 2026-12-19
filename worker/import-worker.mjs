@@ -5,7 +5,7 @@
  *     config, reportFile?, progressFile? }
  * progressFile 记录逐文件进度（尽力而为：写失败只在 stderr 告警一次，不影响导入）。
  * 进度与结果同时经 stdout 输出（KB:START / KB:PROGRESS / KB:OK / KB:FAIL / KB:DONE / KB:RESULT），
- * 由后台任务的 readOutput 流式呈现（配合内置 job_output 工具）。
+ * 由宿主 jobs 的输出拉取源送入 job_output 输出环；工作台读 progressFile。
  */
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

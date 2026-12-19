@@ -6,13 +6,14 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registerKbWeb } from "../lib/web/server.js";
+import { registerKbWeb, trustedHostsOf } from "../lib/web/server.js";
 import { createKb } from "../lib/kbmeta.js";
 
 function fakeCtx({ withWebServer = true } = {}) {
   const routes = [];
   const ctx = {
     get(name) {
+      if (name === "webStartup") return { trustedHosts: [] };
       if (name === "webRuntime") return { trustedHosts: [] };
       return undefined;
     },
@@ -47,6 +48,22 @@ test("registerKbWeb registers /kb, /kb/api and /kb static routes", () => {
     "prefix:/kb/api",
     "prefix:/kb",
   ]);
+});
+
+test("trustedHostsOf 优先读 webStartup，旧宿主回退 webRuntime", () => {
+  const hosts = ["192.168.1.5:55929"];
+  assert.deepEqual(trustedHostsOf({ get: (name) => name === "webStartup" ? { trustedHosts: hosts } : undefined }), hosts);
+  assert.deepEqual(
+    trustedHostsOf({
+      get: (name) => name === "webStartup"
+        ? { trustedHosts: ["new.example:3080"] }
+        : { trustedHosts: ["old.example:3080"] },
+    }),
+    ["new.example:3080"],
+  );
+  assert.deepEqual(trustedHostsOf({ get: (name) => name === "webRuntime" ? { trustedHosts: hosts } : undefined }), hosts);
+  assert.deepEqual(trustedHostsOf({ get: () => undefined }), []);
+  assert.deepEqual(trustedHostsOf({ get: () => { throw new Error("service unavailable"); } }), []);
 });
 
 test("uiEnabled=false disables routes", () => {
